@@ -32,10 +32,13 @@ export default function OTCChart({
 }) {
   const canvasRef = useRef(null);
   const containerRef = useRef(null);
-  const [hover, setHover] = useState(null);          // {x, y} pixel
-  const [drawing, setDrawing] = useState(null);      // {from:{t,p}, to:{t,p}}
+  const [hover, setHover] = useState(null);
+  const [drawing, setDrawing] = useState(null);
+  const [panStart, setPanStart] = useState(null);    // {x, offset} when starting to pan
+  // Zoom + pan state. count = visible candles, offset = candles back from latest.
+  const [view, setView] = useState({ count: 60, offset: 0 });
   const stateRef = useRef({});
-  stateRef.current = { candles, livePrice, support, resistance, activeTrades, decimals, intervalSec, payoutPct, hover, tool, shapes, drawing };
+  stateRef.current = { candles, livePrice, support, resistance, activeTrades, decimals, intervalSec, payoutPct, hover, tool, shapes, drawing, view };
 
   const fmt = (p) => (p === null || p === undefined || isNaN(p)) ? '--' : Number(p).toFixed(decimals);
 
@@ -52,12 +55,17 @@ export default function OTCChart({
     const chartH = h - TIME_AXIS_H;
     const s = stateRef.current;
     if (!s.candles?.length) return null;
-    const visible = s.candles.slice(-VISIBLE_CANDLES);
-    const totalSlots = VISIBLE_CANDLES + RIGHT_PADDING_CANDLES;
+    const v = s.view || { count: 60, offset: 0 };
+    // Slice based on zoom/pan: latest candle minus offset, count back from there.
+    const total = s.candles.length;
+    const end = Math.max(v.count, total - v.offset);
+    const start = Math.max(0, end - v.count);
+    const visible = s.candles.slice(start, end);
+    const totalSlots = v.count + RIGHT_PADDING_CANDLES;
     const candleSpacing = chartW / totalSlots;
     let lo = Infinity, hi = -Infinity;
     for (const c of visible) { if (c.low < lo) lo = c.low; if (c.high > hi) hi = c.high; }
-    if (s.livePrice != null && s.livePrice > 0) { if (s.livePrice < lo) lo = s.livePrice; if (s.livePrice > hi) hi = s.livePrice; }
+    if (s.livePrice != null && s.livePrice > 0 && v.offset === 0) { if (s.livePrice < lo) lo = s.livePrice; if (s.livePrice > hi) hi = s.livePrice; }
     for (const t of s.activeTrades || []) { if (t.entryPrice < lo) lo = t.entryPrice; if (t.entryPrice > hi) hi = t.entryPrice; }
     if (!isFinite(lo) || !isFinite(hi) || lo === hi) {
       const center = lo === hi ? lo : 1; lo = center * 0.99; hi = center * 1.01;
@@ -125,9 +133,9 @@ export default function OTCChart({
       ctx.fillText(fmt(p), chartW + 6, y);
     }
     // Vertical grid + time labels
-    const xStep = Math.max(8, Math.floor(VISIBLE_CANDLES / 8));
+    const xStep = Math.max(8, Math.floor(visible.length / 8));
     ctx.textBaseline = 'top';
-    for (let i = 0; i < VISIBLE_CANDLES; i += xStep) {
+    for (let i = 0; i < visible.length; i += xStep) {
       const x = slotToX(i);
       ctx.strokeStyle = 'rgba(255,255,255,0.04)';
       ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, chartH); ctx.stroke();
@@ -306,9 +314,11 @@ export default function OTCChart({
     if (tool === 'trendline' || tool === 'rectangle') {
       setDrawing({ id: `tmp-${Date.now()}`, type: tool, from: { t, p }, to: { t, p } });
     } else if (tool === 'eraser') {
-      // Find the closest shape and remove it
       const hit = findShapeAt(x, y, proj);
       if (hit && onShapeRemove) onShapeRemove(hit.id);
+    } else if (tool === 'cursor') {
+      // Start drag-pan
+      setPanStart({ x: e.clientX, offset: view.offset });
     }
   }
   function onMouseMove(e) {
@@ -319,11 +329,19 @@ export default function OTCChart({
       const proj = recomputeProjection(); if (!proj) return;
       const t = proj.xToTime(x), p = proj.yToPrice(y);
       setDrawing(d => d ? { ...d, to: { t, p } } : null);
+    } else if (panStart) {
+      // Convert pixel delta to candle-count delta. Pan right -> show older.
+      const proj = projRef.current;
+      if (proj) {
+        const dx = e.clientX - panStart.x;
+        const candleDelta = Math.round(dx / proj.candleSpacing);
+        const maxOffset = Math.max(0, candles.length - view.count);
+        setView(v => ({ ...v, offset: Math.max(0, Math.min(maxOffset, panStart.offset + candleDelta)) }));
+      }
     }
   }
   function onMouseUp() {
     if (drawing && onShapeAdd) {
-      // Discard near-zero-length lines (accidental click)
       const dt = Math.abs(drawing.to.t - drawing.from.t);
       const dp = Math.abs(drawing.to.p - drawing.from.p);
       if (dt > 0.001 || dp > 0.000001) {
@@ -331,8 +349,27 @@ export default function OTCChart({
       }
     }
     setDrawing(null);
+    setPanStart(null);
   }
-  function onMouseLeave() { setHover(null); setDrawing(null); }
+  function onMouseLeave() { setHover(null); setDrawing(null); setPanStart(null); }
+
+  function onWheel(e) {
+    e.preventDefault();
+    // Zoom in/out by adjusting visible candle count. Negative deltaY = zoom in.
+    const direction = e.deltaY > 0 ? 1 : -1;
+    const step = Math.max(2, Math.floor(view.count * 0.1));
+    setView(v => {
+      const max = Math.max(20, candles.length); // can zoom out up to all available candles
+      const next = Math.max(15, Math.min(Math.min(250, max), v.count + direction * step));
+      // Clamp offset so we don't try to view beyond available data
+      const maxOffset = Math.max(0, candles.length - next);
+      const offset = Math.min(v.offset, maxOffset);
+      return { count: next, offset };
+    });
+  }
+
+  const resetView = () => setView({ count: 60, offset: 0 });
+  const isCustomView = view.count !== 60 || view.offset !== 0;
 
   function findShapeAt(x, y, proj) {
     const TOL = 6;
@@ -378,7 +415,7 @@ export default function OTCChart({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const cursor = tool === 'cursor' ? 'crosshair' : tool === 'eraser' ? 'not-allowed' : 'cell';
+  const cursor = panStart ? 'grabbing' : tool === 'cursor' ? 'grab' : tool === 'eraser' ? 'not-allowed' : 'cell';
 
   return (
     <div ref={containerRef} className="w-full h-full relative bg-[#0c1015]">
@@ -388,9 +425,23 @@ export default function OTCChart({
         onMouseMove={onMouseMove}
         onMouseUp={onMouseUp}
         onMouseLeave={onMouseLeave}
+        onWheel={onWheel}
         className="absolute inset-0"
         style={{ cursor }}
       />
+      {/* Zoom indicator + reset button (top-right of chart, left of price axis) */}
+      <div className="absolute top-2 right-[80px] flex items-center gap-1 text-[10px] text-white/40 pointer-events-none">
+        <span className="font-mono">{view.count} bars{view.offset > 0 ? ` · -${view.offset}` : ''}</span>
+      </div>
+      {isCustomView && (
+        <button
+          onClick={resetView}
+          className="absolute bottom-9 right-[78px] z-20 bg-[#11161e] hover:bg-[#1a8eff] hover:text-white text-white/70 border border-white/10 rounded-md px-2.5 py-1 text-[10px] font-bold uppercase shadow-lg flex items-center gap-1 transition"
+          title="Reset zoom · jump to latest"
+        >
+          ↻ Live
+        </button>
+      )}
     </div>
   );
 }
