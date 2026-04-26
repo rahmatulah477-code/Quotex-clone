@@ -1,0 +1,280 @@
+import { NextResponse } from 'next/server';
+import { v4 as uuidv4 } from 'uuid';
+import { getDb } from '@/lib/db';
+import {
+  signToken,
+  verifyToken,
+  getTokenFromRequest,
+  getUserFromRequest,
+  ensureSeedUsers,
+  hashPassword,
+  comparePassword
+} from '@/lib/auth';
+import {
+  startEngine,
+  getAssets,
+  getAsset,
+  getCurrentPrice,
+  getCandles
+} from '@/lib/priceEngine';
+import { startResolver } from '@/lib/tradeResolver';
+
+// Boot once
+async function bootstrap() {
+  if (!global.__bootstrapped) {
+    global.__bootstrapped = true;
+    await ensureSeedUsers();
+    startEngine();
+    startResolver();
+  }
+}
+
+function json(data, status = 200) {
+  return NextResponse.json(data, { status });
+}
+
+function publicUser(u) {
+  if (!u) return null;
+  return {
+    id: u.id,
+    email: u.email,
+    name: u.name,
+    role: u.role,
+    demoBalance: u.demoBalance,
+    liveBalance: u.liveBalance,
+    activeAccount: u.activeAccount
+  };
+}
+
+async function requireUser(req) {
+  const user = await getUserFromRequest(req);
+  return user;
+}
+
+async function handler(req, { params }) {
+  await bootstrap();
+  const segments = (params?.path || []);
+  const route = segments.join('/');
+  const method = req.method;
+  const db = await getDb();
+
+  try {
+    // ----- AUTH -----
+    if (route === 'auth/login' && method === 'POST') {
+      const { email, password } = await req.json();
+      const user = await db.collection('users').findOne({ email: (email || '').toLowerCase() });
+      if (!user) return json({ error: 'Invalid credentials' }, 401);
+      const ok = await comparePassword(password, user.passwordHash);
+      if (!ok) return json({ error: 'Invalid credentials' }, 401);
+      const token = signToken(user);
+      return json({ token, user: publicUser(user) });
+    }
+
+    if (route === 'auth/signup' && method === 'POST') {
+      const { email, password, name } = await req.json();
+      if (!email || !password) return json({ error: 'Email and password required' }, 400);
+      const lower = email.toLowerCase();
+      const exists = await db.collection('users').findOne({ email: lower });
+      if (exists) return json({ error: 'User already exists' }, 400);
+      const u = {
+        id: uuidv4(),
+        email: lower,
+        name: name || lower.split('@')[0],
+        passwordHash: await hashPassword(password),
+        role: 'user',
+        demoBalance: 10000,
+        liveBalance: 0,
+        activeAccount: 'demo',
+        createdAt: new Date()
+      };
+      await db.collection('users').insertOne(u);
+      const token = signToken(u);
+      return json({ token, user: publicUser(u) });
+    }
+
+    if (route === 'auth/me' && method === 'GET') {
+      const u = await requireUser(req);
+      if (!u) return json({ error: 'Unauthorized' }, 401);
+      return json({ user: publicUser(u) });
+    }
+
+    if (route === 'auth/switch' && method === 'POST') {
+      const u = await requireUser(req);
+      if (!u) return json({ error: 'Unauthorized' }, 401);
+      const { account } = await req.json();
+      if (!['demo', 'live'].includes(account)) return json({ error: 'invalid' }, 400);
+      await db.collection('users').updateOne({ id: u.id }, { $set: { activeAccount: account } });
+      const fresh = await db.collection('users').findOne({ id: u.id });
+      return json({ user: publicUser(fresh) });
+    }
+
+    // Reset demo balance
+    if (route === 'auth/reset-demo' && method === 'POST') {
+      const u = await requireUser(req);
+      if (!u) return json({ error: 'Unauthorized' }, 401);
+      await db.collection('users').updateOne({ id: u.id }, { $set: { demoBalance: 10000 } });
+      const fresh = await db.collection('users').findOne({ id: u.id });
+      return json({ user: publicUser(fresh) });
+    }
+
+    // ----- MARKET DATA -----
+    if (route === 'assets' && method === 'GET') {
+      return json({ assets: getAssets() });
+    }
+
+    if (segments[0] === 'price' && segments[1] && method === 'GET') {
+      const sym = segments[1];
+      const a = getAsset(sym);
+      if (!a) return json({ error: 'unknown asset' }, 404);
+      return json({ symbol: sym, price: a.price, decimals: a.decimals, payout: a.payout, t: Date.now() });
+    }
+
+    if (segments[0] === 'candles' && segments[1] && method === 'GET') {
+      const sym = segments[1];
+      const url = new URL(req.url);
+      const interval = parseInt(url.searchParams.get('interval') || '5');
+      const a = getAsset(sym);
+      if (!a) return json({ error: 'unknown asset' }, 404);
+      const candles = getCandles(sym, interval);
+      return json({ symbol: sym, interval, decimals: a.decimals, payout: a.payout, candles });
+    }
+
+    // ----- TRADES -----
+    if (route === 'trades' && method === 'POST') {
+      const u = await requireUser(req);
+      if (!u) return json({ error: 'Unauthorized' }, 401);
+      const { asset, direction, amount, durationSec } = await req.json();
+      if (!['up', 'down'].includes(direction)) return json({ error: 'bad direction' }, 400);
+      const amt = Number(amount);
+      if (!(amt > 0)) return json({ error: 'bad amount' }, 400);
+      const dur = Math.max(5, Math.min(3600, parseInt(durationSec || 60)));
+      const a = getAsset(asset);
+      if (!a) return json({ error: 'bad asset' }, 400);
+
+      const account = u.activeAccount || 'demo';
+      const balField = account === 'demo' ? 'demoBalance' : 'liveBalance';
+      if ((u[balField] || 0) < amt) {
+        return json({ error: 'Insufficient balance' }, 400);
+      }
+
+      // deduct stake
+      await db.collection('users').updateOne({ id: u.id }, { $inc: { [balField]: -amt } });
+
+      const now = new Date();
+      const trade = {
+        id: uuidv4(),
+        userId: u.id,
+        userEmail: u.email,
+        asset,
+        direction,
+        amount: amt,
+        account,
+        entryPrice: a.price,
+        durationSec: dur,
+        openedAt: now,
+        expiresAt: new Date(now.getTime() + dur * 1000),
+        status: 'open',
+        outcome: null,
+        forceOutcome: null,
+        payout: 0,
+        pnl: 0,
+        wedgeApplied: false
+      };
+      await db.collection('trades').insertOne(trade);
+      const fresh = await db.collection('users').findOne({ id: u.id });
+      return json({ trade, user: publicUser(fresh) });
+    }
+
+    if (route === 'trades' && method === 'GET') {
+      const u = await requireUser(req);
+      if (!u) return json({ error: 'Unauthorized' }, 401);
+      const url = new URL(req.url);
+      const status = url.searchParams.get('status'); // open|closed|all
+      const q = { userId: u.id };
+      if (status && status !== 'all') q.status = status;
+      const trades = await db.collection('trades').find(q).sort({ openedAt: -1 }).limit(100).toArray();
+      return json({ trades });
+    }
+
+    // ----- ADMIN -----
+    if (segments[0] === 'admin') {
+      const u = await requireUser(req);
+      if (!u || u.role !== 'admin') return json({ error: 'forbidden' }, 403);
+
+      if (route === 'admin/users' && method === 'GET') {
+        const users = await db.collection('users').find({}, { projection: { passwordHash: 0 } }).toArray();
+        return json({ users });
+      }
+
+      if (route === 'admin/trades' && method === 'GET') {
+        const url = new URL(req.url);
+        const status = url.searchParams.get('status') || 'open';
+        const q = status === 'all' ? {} : { status };
+        const trades = await db.collection('trades').find(q).sort({ openedAt: -1 }).limit(200).toArray();
+        return json({ trades });
+      }
+
+      if (segments[0] === 'admin' && segments[1] === 'trades' && segments[2] && segments[3] === 'force' && method === 'POST') {
+        const tradeId = segments[2];
+        const { outcome } = await req.json();
+        if (!['win', 'loss', null, ''].includes(outcome)) return json({ error: 'bad outcome' }, 400);
+        await db.collection('trades').updateOne(
+          { id: tradeId, status: 'open' },
+          { $set: { forceOutcome: outcome || null } }
+        );
+        const trade = await db.collection('trades').findOne({ id: tradeId });
+        return json({ trade });
+      }
+
+      if (route === 'admin/settings' && method === 'GET') {
+        const s = await db.collection('settings').findOne({ id: 'global' });
+        return json({ settings: s });
+      }
+
+      if (route === 'admin/settings' && method === 'PUT') {
+        const body = await req.json();
+        const update = {};
+        if (body.winRatio !== undefined) update.winRatio = Math.max(0, Math.min(1, Number(body.winRatio)));
+        if (body.payoutRate !== undefined) update.payoutRate = Math.max(1, Math.min(5, Number(body.payoutRate)));
+        update.updatedAt = new Date();
+        await db.collection('settings').updateOne({ id: 'global' }, { $set: update }, { upsert: true });
+        const s = await db.collection('settings').findOne({ id: 'global' });
+        return json({ settings: s });
+      }
+
+      if (segments[0] === 'admin' && segments[1] === 'users' && segments[2] && segments[3] === 'balance' && method === 'POST') {
+        const userId = segments[2];
+        const { delta, account } = await req.json();
+        const field = account === 'live' ? 'liveBalance' : 'demoBalance';
+        await db.collection('users').updateOne({ id: userId }, { $inc: { [field]: Number(delta) } });
+        const fresh = await db.collection('users').findOne({ id: userId });
+        return json({ user: publicUser(fresh) });
+      }
+
+      if (route === 'admin/stats' && method === 'GET') {
+        const totalUsers = await db.collection('users').countDocuments({});
+        const openTrades = await db.collection('trades').countDocuments({ status: 'open' });
+        const closedTrades = await db.collection('trades').countDocuments({ status: 'closed' });
+        const wins = await db.collection('trades').countDocuments({ outcome: 'win' });
+        const losses = await db.collection('trades').countDocuments({ outcome: 'loss' });
+        return json({ totalUsers, openTrades, closedTrades, wins, losses });
+      }
+    }
+
+    if (route === '' || route === 'health') {
+      return json({ ok: true, ts: Date.now() });
+    }
+
+    return json({ error: 'not found', route, method }, 404);
+  } catch (err) {
+    console.error('API error', err);
+    return json({ error: 'server error', detail: String(err?.message || err) }, 500);
+  }
+}
+
+export const GET = handler;
+export const POST = handler;
+export const PUT = handler;
+export const DELETE = handler;
+export const PATCH = handler;
+export const dynamic = 'force-dynamic';
