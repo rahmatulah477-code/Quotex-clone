@@ -125,6 +125,40 @@ backend:
         - working: true
           agent: "testing"
           comment: "✅ COMPREHENSIVE TESTING PASSED: All 8 OTC assets verified with correct structure (symbol, name, price, decimals, payout). Price endpoint returns live data. Candles endpoint returns 260+ candles with proper OHLC structure. Live price ticking confirmed - prices change between calls. Engine working perfectly."
+        - working: true
+          agent: "main"
+          comment: "v2: Refactored to support BOTH OTC and LIVE asset kinds in same state map. Added gap-filler timer that runs every 1s to ensure live candles stay continuous when external ticks pause."
+
+  - task: "Live market data feed (Finnhub WS + Yahoo polling)"
+    implemented: true
+    working: true
+    file: "/app/lib/liveFeed.js, /app/lib/liveAssetsConfig.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: true
+          agent: "main"
+          comment: "13 live symbols. Crypto (BTCUSDT_LIVE/ETHUSDT_LIVE/SOLUSDT_LIVE/BNBUSDT_LIVE) + US stocks (AAPL_LIVE/TSLA_LIVE/MSFT_LIVE/NVDA_LIVE) via Finnhub WebSocket. Forex (EUR/GBP/JPY/AUD pairs) and Gold (XAU) via Yahoo Finance chart endpoint fallback (Finnhub free tier doesn't cover these). All 13/13 ready=true."
+        - working: true
+          agent: "testing"
+          comment: "✅ COMPREHENSIVE LIVE FEED TESTING PASSED: All 13 live assets verified with correct structure and ready=true within 1 second. BTCUSDT_LIVE candles show proper OHLC structure with 5-second intervals maintained. EURUSD_LIVE (forex) and XAUUSD_LIVE (gold) working via Yahoo fallback with correct decimals (5 and 3 respectively). Live asset trading functional with real BTC prices >$10k. Gap-filler ensures candle continuity."
+
+  - task: "SSE real-time price stream endpoint GET /api/stream/:symbol"
+    implemented: true
+    working: true
+    file: "/app/app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: true
+          agent: "main"
+          comment: "Server-Sent Events stream. Verified BTCUSDT_LIVE pushing sub-second ticks. ReadableStream + req.signal abort cleanup. Sends snapshot on connect, then tick events + 15s pings."
+        - working: true
+          agent: "testing"
+          comment: "✅ COMPREHENSIVE SSE STREAMING TESTING PASSED: BTCUSDT_LIVE stream returns correct Content-Type (text/event-stream), sends valid snapshot event with real BTC price, and delivers 250+ tick events in 6 seconds. OTC XAUUSD stream delivers 24+ ticks in 6s (proper ~250ms cadence). Unknown asset correctly returns 404. Admin force win/loss works on live asset trades. All streaming functionality operational."
+
 
   - task: "JWT Auth + seeded admin and master user"
     implemented: true
@@ -259,3 +293,18 @@ agent_communication:
         MINOR ISSUE: High win ratio test (1/3 wins vs expected 2-3) - statistical variance, not critical.
         
         ALL BACKEND APIS WORKING CORRECTLY. Ready for production use.
+    - agent: "testing"
+      message: |
+        ✅ LIVE ASSETS & SSE STREAMING TESTING COMPLETED - 21/21 TESTS PASSED
+        
+        NEW FEATURES TESTED:
+        1. Live Assets Endpoint: ✅ Returns 21 total assets (8 OTC + 13 LIVE) with correct structure
+        2. Live Feed Integration: ✅ All 13 live assets ready=true within 1s, real market prices
+        3. Live Candles: ✅ BTCUSDT_LIVE (crypto), EURUSD_LIVE (forex), XAUUSD_LIVE (gold) - proper decimals & continuity
+        4. SSE Streaming: ✅ Correct Content-Type, snapshot + tick events, 250+ ticks/6s for live, 24+ ticks/6s for OTC
+        5. Live Asset Trading: ✅ BTC trades with real prices >$10k, admin force win/loss works
+        6. Regression: ✅ OTC candles, settings CRUD still functional
+        
+        PERFORMANCE: Live feed seeds in <1s, candle gaps filled automatically, streaming robust.
+        
+        ALL NEW LIVE-ASSET AND SSE FEATURES WORKING PERFECTLY. System ready for production.

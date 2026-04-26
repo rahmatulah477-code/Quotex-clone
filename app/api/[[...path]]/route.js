@@ -15,9 +15,11 @@ import {
   getAssets,
   getAsset,
   getCurrentPrice,
-  getCandles
+  getCandles,
+  addStreamer
 } from '@/lib/priceEngine';
 import { startResolver } from '@/lib/tradeResolver';
+import { startLiveFeed } from '@/lib/liveFeed';
 
 // Boot once
 async function bootstrap() {
@@ -26,6 +28,7 @@ async function bootstrap() {
     await ensureSeedUsers();
     startEngine();
     startResolver();
+    startLiveFeed();
   }
 }
 
@@ -136,7 +139,57 @@ async function handler(req, { params }) {
       const a = getAsset(sym);
       if (!a) return json({ error: 'unknown asset' }, 404);
       const candles = getCandles(sym, interval);
-      return json({ symbol: sym, interval, decimals: a.decimals, payout: a.payout, candles });
+      return json({ symbol: sym, interval, decimals: a.decimals, payout: a.payout, candles, support: a.support, resistance: a.resistance, kind: a.kind });
+    }
+
+    // ----- REAL-TIME PRICE STREAM (Server-Sent Events) -----
+    if (segments[0] === 'stream' && segments[1] && method === 'GET') {
+      const sym = segments[1];
+      const a = getAsset(sym);
+      if (!a) return new Response('not found', { status: 404 });
+
+      const encoder = new TextEncoder();
+      let unsub = () => {};
+      let pingTimer = null;
+
+      const stream = new ReadableStream({
+        start(controller) {
+          let alive = true;
+          const send = (obj) => {
+            if (!alive) return;
+            try {
+              controller.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`));
+            } catch (e) { alive = false; }
+          };
+          // Initial snapshot
+          send({ type: 'snapshot', symbol: sym, price: a.price, decimals: a.decimals, payout: a.payout, kind: a.kind, t: Date.now() });
+          // Keep-alive ping (also flushes any buffered proxy)
+          pingTimer = setInterval(() => send({ type: 'ping', t: Date.now() }), 15000);
+          // Subscribe to engine ticks
+          unsub = addStreamer(sym, send);
+          // Cleanup on client disconnect
+          const cleanup = () => {
+            alive = false;
+            if (pingTimer) clearInterval(pingTimer);
+            try { unsub(); } catch {}
+            try { controller.close(); } catch {}
+          };
+          if (req.signal) req.signal.addEventListener('abort', cleanup);
+        },
+        cancel() {
+          if (pingTimer) clearInterval(pingTimer);
+          try { unsub(); } catch {}
+        }
+      });
+
+      return new Response(stream, {
+        headers: {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache, no-store, no-transform',
+          'Connection': 'keep-alive',
+          'X-Accel-Buffering': 'no'
+        }
+      });
     }
 
     // ----- TRADES -----
