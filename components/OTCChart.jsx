@@ -4,14 +4,17 @@ import { useEffect, useRef, useState } from 'react';
 
 /**
  * Custom HTML5 Canvas chart engine for Quotex clone.
- * No third-party charting library. Renders OHLC candles, support/resistance,
- * live price marker, active trade overlays (entry line, expiry marker, P/L bubble),
- * crosshair, price/time axes. Uses requestAnimationFrame for smooth flickering.
+ * Renders OHLC candles, support/resistance, live price marker, active trade overlays
+ * (entry line, expiry marker, P/L bubble), crosshair, price/time axes, and user-drawn
+ * shapes (trendlines + rectangles).
+ *
+ * Coordinates: shapes are stored in (time, price) pairs so they remain anchored to
+ * data when the chart pans/scales, just like real charting platforms.
  */
 const PRICE_AXIS_W = 70;
 const TIME_AXIS_H = 26;
 const VISIBLE_CANDLES = 60;
-const RIGHT_PADDING_CANDLES = 10; // empty space to the right of last candle for trade markers
+const RIGHT_PADDING_CANDLES = 10;
 
 export default function OTCChart({
   candles = [],
@@ -22,17 +25,62 @@ export default function OTCChart({
   decimals = 4,
   intervalSec = 5,
   payoutPct = 0.85,
-  flashKey = 0, // bump to force redraw
+  tool = 'cursor',           // 'cursor' | 'trendline' | 'rectangle' | 'eraser'
+  shapes = [],               // [{id, type, from:{time,price}, to:{time,price}}]
+  onShapeAdd,
+  onShapeRemove,
 }) {
   const canvasRef = useRef(null);
   const containerRef = useRef(null);
-  const [hover, setHover] = useState(null);
-  const stateRef = useRef({ candles, livePrice, support, resistance, activeTrades, decimals, intervalSec, payoutPct, hover });
-  stateRef.current = { candles, livePrice, support, resistance, activeTrades, decimals, intervalSec, payoutPct, hover };
+  const [hover, setHover] = useState(null);          // {x, y} pixel
+  const [drawing, setDrawing] = useState(null);      // {from:{t,p}, to:{t,p}}
+  const stateRef = useRef({});
+  stateRef.current = { candles, livePrice, support, resistance, activeTrades, decimals, intervalSec, payoutPct, hover, tool, shapes, drawing };
 
-  function fmt(p) {
-    if (p === null || p === undefined || isNaN(p)) return '--';
-    return Number(p).toFixed(decimals);
+  const fmt = (p) => (p === null || p === undefined || isNaN(p)) ? '--' : Number(p).toFixed(decimals);
+
+  // Translation helpers between pixel ↔ (time, price) — exposed via ref so mouse
+  // handlers and renderer share the same projection.
+  const projRef = useRef({});
+
+  function recomputeProjection() {
+    const cv = canvasRef.current;
+    const ct = containerRef.current;
+    if (!cv || !ct) return null;
+    const w = ct.clientWidth, h = ct.clientHeight;
+    const chartW = w - PRICE_AXIS_W;
+    const chartH = h - TIME_AXIS_H;
+    const s = stateRef.current;
+    if (!s.candles?.length) return null;
+    const visible = s.candles.slice(-VISIBLE_CANDLES);
+    const totalSlots = VISIBLE_CANDLES + RIGHT_PADDING_CANDLES;
+    const candleSpacing = chartW / totalSlots;
+    let lo = Infinity, hi = -Infinity;
+    for (const c of visible) { if (c.low < lo) lo = c.low; if (c.high > hi) hi = c.high; }
+    if (s.livePrice != null && s.livePrice > 0) { if (s.livePrice < lo) lo = s.livePrice; if (s.livePrice > hi) hi = s.livePrice; }
+    for (const t of s.activeTrades || []) { if (t.entryPrice < lo) lo = t.entryPrice; if (t.entryPrice > hi) hi = t.entryPrice; }
+    if (!isFinite(lo) || !isFinite(hi) || lo === hi) {
+      const center = lo === hi ? lo : 1; lo = center * 0.99; hi = center * 1.01;
+    }
+    const pad = (hi - lo) * 0.18;
+    lo -= pad; hi += pad;
+    const priceRange = hi - lo;
+    const lastCandleTime = visible[visible.length - 1]?.time || 0;
+    const lastCandleSlot = visible.length - 1;
+    const proj = {
+      w, h, chartW, chartH, lo, hi, priceRange,
+      candleSpacing, lastCandleTime, lastCandleSlot, visible,
+      slotToX: (i) => i * candleSpacing + candleSpacing / 2,
+      priceToY: (p) => chartH - ((p - lo) / priceRange) * chartH,
+      timeToX: (sec) => ((visible.length - 1) + (sec - lastCandleTime) / s.intervalSec) * candleSpacing + candleSpacing / 2,
+      xToTime: (x) => {
+        const slot = (x - candleSpacing / 2) / candleSpacing;
+        return lastCandleTime + (slot - lastCandleSlot) * s.intervalSec;
+      },
+      yToPrice: (y) => lo + (1 - y / chartH) * priceRange,
+    };
+    projRef.current = proj;
+    return proj;
   }
 
   function draw() {
@@ -40,257 +88,142 @@ export default function OTCChart({
     const ct = containerRef.current;
     if (!cv || !ct) return;
     const dpr = window.devicePixelRatio || 1;
-    const w = ct.clientWidth;
-    const h = ct.clientHeight;
+    const w = ct.clientWidth, h = ct.clientHeight;
     if (w <= 0 || h <= 0) return;
     if (cv.width !== Math.floor(w * dpr) || cv.height !== Math.floor(h * dpr)) {
-      cv.width = Math.floor(w * dpr);
-      cv.height = Math.floor(h * dpr);
-      cv.style.width = w + 'px';
-      cv.style.height = h + 'px';
+      cv.width = Math.floor(w * dpr); cv.height = Math.floor(h * dpr);
+      cv.style.width = w + 'px'; cv.style.height = h + 'px';
     }
     const ctx = cv.getContext('2d');
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = '#0c1015'; ctx.fillRect(0, 0, w, h);
 
     const s = stateRef.current;
     const chartW = w - PRICE_AXIS_W;
     const chartH = h - TIME_AXIS_H;
-
-    // Background
-    ctx.fillStyle = '#0c1015';
-    ctx.fillRect(0, 0, w, h);
-
     if (!s.candles?.length) {
       ctx.fillStyle = 'rgba(255,255,255,0.3)';
-      ctx.font = '12px Inter, sans-serif';
+      ctx.font = '12px Inter';
       ctx.fillText('Waiting for data…', chartW / 2 - 40, chartH / 2);
       return;
     }
+    const proj = recomputeProjection();
+    if (!proj) return;
+    const { priceToY, timeToX, slotToX, lo, hi, priceRange, visible } = proj;
 
-    const visible = s.candles.slice(-VISIBLE_CANDLES);
-    const totalSlots = VISIBLE_CANDLES + RIGHT_PADDING_CANDLES;
-    const candleSpacing = chartW / totalSlots;
-    const candleWidth = Math.max(2, candleSpacing * 0.65);
-
-    // Determine price range from visible candles + live price + active trade entries
-    let lo = Infinity, hi = -Infinity;
-    for (const c of visible) {
-      if (c.low < lo) lo = c.low;
-      if (c.high > hi) hi = c.high;
-    }
-    if (s.livePrice != null && s.livePrice > 0) {
-      if (s.livePrice < lo) lo = s.livePrice;
-      if (s.livePrice > hi) hi = s.livePrice;
-    }
-    for (const t of s.activeTrades || []) {
-      if (t.entryPrice < lo) lo = t.entryPrice;
-      if (t.entryPrice > hi) hi = t.entryPrice;
-    }
-    if (!isFinite(lo) || !isFinite(hi) || lo === hi) {
-      const center = lo === hi ? lo : 1;
-      lo = center * 0.99; hi = center * 1.01;
-    }
-    const pad = (hi - lo) * 0.18;
-    lo -= pad; hi += pad;
-    const priceRange = hi - lo;
-
-    const priceToY = (p) => chartH - ((p - lo) / priceRange) * chartH;
-    const slotToX = (i) => i * candleSpacing + candleSpacing / 2;
-
-    // Time -> X mapping (uses interval to project past last candle into right padding)
-    const lastCandleTime = visible[visible.length - 1]?.time || 0;
-    const lastCandleSlot = visible.length - 1;
-    const timeToX = (sec) => {
-      const offset = (sec - lastCandleTime) / s.intervalSec;
-      return slotToX(lastCandleSlot + offset);
-    };
-
-    // ---- Grid + price labels (right axis) ----
+    // Grid + price labels
     ctx.font = '10px Inter, ui-sans-serif, system-ui';
     ctx.textBaseline = 'middle';
-    const gridY = 6;
     ctx.strokeStyle = 'rgba(255,255,255,0.04)';
     ctx.lineWidth = 1;
     ctx.fillStyle = 'rgba(255,255,255,0.45)';
-    for (let i = 0; i <= gridY; i++) {
-      const y = (chartH / gridY) * i;
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(chartW, y);
-      ctx.stroke();
-      const p = hi - (priceRange / gridY) * i;
+    for (let i = 0; i <= 6; i++) {
+      const y = (chartH / 6) * i;
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(chartW, y); ctx.stroke();
+      const p = hi - (priceRange / 6) * i;
       ctx.fillText(fmt(p), chartW + 6, y);
     }
-
-    // ---- Vertical grid + time labels ----
+    // Vertical grid + time labels
     const xStep = Math.max(8, Math.floor(VISIBLE_CANDLES / 8));
     ctx.textBaseline = 'top';
-    ctx.fillStyle = 'rgba(255,255,255,0.45)';
     for (let i = 0; i < VISIBLE_CANDLES; i += xStep) {
       const x = slotToX(i);
       ctx.strokeStyle = 'rgba(255,255,255,0.04)';
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, chartH);
-      ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, chartH); ctx.stroke();
       const c = visible[i];
       if (c) {
         const d = new Date(c.time * 1000);
         const tt = d.getHours().toString().padStart(2, '0') + ':' + d.getMinutes().toString().padStart(2, '0') + ':' + d.getSeconds().toString().padStart(2, '0');
         const tw = ctx.measureText(tt).width;
+        ctx.fillStyle = 'rgba(255,255,255,0.45)';
         ctx.fillText(tt, x - tw / 2, chartH + 6);
       }
     }
-    // Vertical separator before price axis
     ctx.strokeStyle = 'rgba(255,255,255,0.07)';
-    ctx.beginPath();
-    ctx.moveTo(chartW, 0);
-    ctx.lineTo(chartW, h);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(0, chartH);
-    ctx.lineTo(w, chartH);
-    ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(chartW, 0); ctx.lineTo(chartW, h); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, chartH); ctx.lineTo(w, chartH); ctx.stroke();
 
-    // ---- Support / Resistance lines ----
+    // Support / resistance
     if (s.support && s.support > lo && s.support < hi) {
       const y = priceToY(s.support);
-      ctx.strokeStyle = 'rgba(0,185,122,0.35)';
-      ctx.setLineDash([6, 5]);
-      ctx.beginPath();
-      ctx.moveTo(0, y); ctx.lineTo(chartW, y);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.fillStyle = 'rgba(0,185,122,0.7)';
-      ctx.font = '9px Inter';
-      ctx.textBaseline = 'bottom';
+      ctx.strokeStyle = 'rgba(0,185,122,0.35)'; ctx.setLineDash([6, 5]);
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(chartW, y); ctx.stroke();
+      ctx.setLineDash([]); ctx.fillStyle = 'rgba(0,185,122,0.7)';
+      ctx.font = '9px Inter'; ctx.textBaseline = 'bottom';
       ctx.fillText('S ' + fmt(s.support), 6, y - 2);
     }
     if (s.resistance && s.resistance > lo && s.resistance < hi) {
       const y = priceToY(s.resistance);
-      ctx.strokeStyle = 'rgba(255,85,85,0.35)';
-      ctx.setLineDash([6, 5]);
-      ctx.beginPath();
-      ctx.moveTo(0, y); ctx.lineTo(chartW, y);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.fillStyle = 'rgba(255,85,85,0.7)';
-      ctx.font = '9px Inter';
-      ctx.textBaseline = 'top';
+      ctx.strokeStyle = 'rgba(255,85,85,0.35)'; ctx.setLineDash([6, 5]);
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(chartW, y); ctx.stroke();
+      ctx.setLineDash([]); ctx.fillStyle = 'rgba(255,85,85,0.7)';
+      ctx.font = '9px Inter'; ctx.textBaseline = 'top';
       ctx.fillText('R ' + fmt(s.resistance), 6, y + 2);
     }
 
-    // ---- Candles ----
+    // Candles
+    const candleWidth = Math.max(2, proj.candleSpacing * 0.65);
     visible.forEach((c, i) => {
       const x = slotToX(i);
       const isUp = c.close >= c.open;
       const color = isUp ? '#00b97a' : '#ff5555';
-      ctx.strokeStyle = color;
-      ctx.fillStyle = color;
-      ctx.lineWidth = 1;
-      // Wick
-      ctx.beginPath();
+      ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = 1;
       const xw = Math.round(x) + 0.5;
-      ctx.moveTo(xw, priceToY(c.high));
-      ctx.lineTo(xw, priceToY(c.low));
-      ctx.stroke();
-      // Body
-      const yo = priceToY(c.open);
-      const yc = priceToY(c.close);
-      const top = Math.min(yo, yc);
-      const bodyH = Math.max(1, Math.abs(yc - yo));
+      ctx.beginPath(); ctx.moveTo(xw, priceToY(c.high)); ctx.lineTo(xw, priceToY(c.low)); ctx.stroke();
+      const yo = priceToY(c.open), yc = priceToY(c.close);
+      const top = Math.min(yo, yc), bodyH = Math.max(1, Math.abs(yc - yo));
       ctx.fillRect(Math.round(x - candleWidth / 2), Math.round(top), Math.round(candleWidth), Math.round(bodyH));
     });
 
-    // ---- Live price line + label ----
+    // Live price line + label + pulsing dot
     if (s.livePrice != null && s.livePrice > 0) {
       const y = priceToY(s.livePrice);
       const last = visible[visible.length - 1];
       const isUp = last ? s.livePrice >= last.open : true;
-      ctx.strokeStyle = 'rgba(255,255,255,0.5)';
-      ctx.setLineDash([3, 4]);
-      ctx.beginPath();
-      ctx.moveTo(0, y); ctx.lineTo(chartW, y);
-      ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,255,255,0.5)'; ctx.setLineDash([3, 4]);
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(chartW, y); ctx.stroke();
       ctx.setLineDash([]);
-      // Animated dot at the rightmost candle position
-      const lastX = slotToX(lastCandleSlot);
-      ctx.beginPath();
-      ctx.arc(lastX, y, 4, 0, Math.PI * 2);
-      ctx.fillStyle = isUp ? '#00b97a' : '#ff5555';
-      ctx.fill();
-      ctx.beginPath();
-      ctx.arc(lastX, y, 9, 0, Math.PI * 2);
+      const lastX = slotToX(proj.lastCandleSlot);
+      ctx.beginPath(); ctx.arc(lastX, y, 4, 0, Math.PI * 2);
+      ctx.fillStyle = isUp ? '#00b97a' : '#ff5555'; ctx.fill();
+      ctx.beginPath(); ctx.arc(lastX, y, 9, 0, Math.PI * 2);
       ctx.strokeStyle = isUp ? 'rgba(0,185,122,0.4)' : 'rgba(255,85,85,0.4)';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-      ctx.lineWidth = 1;
-      // Right-side price label
+      ctx.lineWidth = 1.5; ctx.stroke(); ctx.lineWidth = 1;
       ctx.fillStyle = isUp ? '#00b97a' : '#ff5555';
       ctx.fillRect(chartW + 1, y - 9, PRICE_AXIS_W - 2, 18);
-      ctx.fillStyle = 'white';
-      ctx.font = 'bold 10px Inter';
-      ctx.textBaseline = 'middle';
+      ctx.fillStyle = 'white'; ctx.font = 'bold 10px Inter'; ctx.textBaseline = 'middle';
       ctx.fillText(fmt(s.livePrice), chartW + 6, y);
     }
 
-    // ---- Active trade overlays ----
+    // Active trade overlays
     for (const t of s.activeTrades || []) {
       const entrySec = Math.floor(new Date(t.openedAt).getTime() / 1000);
       const expSec = Math.floor(new Date(t.expiresAt).getTime() / 1000);
-      const xEntry = timeToX(entrySec);
-      const xExp = timeToX(expSec);
+      const xEntry = timeToX(entrySec), xExp = timeToX(expSec);
       const yEntry = priceToY(t.entryPrice);
-
-      // Entry horizontal line
-      ctx.strokeStyle = 'rgba(255,255,255,0.7)';
-      ctx.setLineDash([4, 4]);
-      ctx.beginPath();
-      ctx.moveTo(0, yEntry); ctx.lineTo(chartW, yEntry);
-      ctx.stroke();
-      // Entry vertical line
+      ctx.strokeStyle = 'rgba(255,255,255,0.7)'; ctx.setLineDash([4, 4]);
+      ctx.beginPath(); ctx.moveTo(0, yEntry); ctx.lineTo(chartW, yEntry); ctx.stroke();
       if (xEntry > 0 && xEntry < chartW) {
         ctx.strokeStyle = 'rgba(255,255,255,0.45)';
-        ctx.beginPath();
-        ctx.moveTo(xEntry, 0); ctx.lineTo(xEntry, chartH);
-        ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(xEntry, 0); ctx.lineTo(xEntry, chartH); ctx.stroke();
       }
-      // Expiry vertical line
       if (xExp > 0 && xExp < chartW) {
         ctx.strokeStyle = 'rgba(255,255,255,0.85)';
-        ctx.beginPath();
-        ctx.moveTo(xExp, 0); ctx.lineTo(xExp, chartH);
-        ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(xExp, 0); ctx.lineTo(xExp, chartH); ctx.stroke();
       }
       ctx.setLineDash([]);
-
-      // "Beginning of trade" / "End of trade" labels
-      ctx.font = '9px Inter';
-      ctx.fillStyle = 'rgba(255,255,255,0.55)';
-      ctx.textBaseline = 'top';
-      if (xEntry > 4 && xEntry < chartW - 4) {
-        ctx.fillText('Beginning of trade', xEntry + 4, 4);
-      }
-      if (xExp > 4 && xExp < chartW - 4) {
-        ctx.fillText('End of trade', xExp + 4, 4);
-      }
-
-      // Entry price tag (white pill on right axis)
-      ctx.fillStyle = 'white';
-      ctx.fillRect(chartW + 1, yEntry - 8, PRICE_AXIS_W - 2, 16);
-      ctx.fillStyle = '#0c1015';
-      ctx.font = 'bold 9px Inter';
-      ctx.textBaseline = 'middle';
+      ctx.font = '9px Inter'; ctx.fillStyle = 'rgba(255,255,255,0.55)'; ctx.textBaseline = 'top';
+      if (xEntry > 4 && xEntry < chartW - 4) ctx.fillText('Beginning of trade', xEntry + 4, 4);
+      if (xExp > 4 && xExp < chartW - 4) ctx.fillText('End of trade', xExp + 4, 4);
+      ctx.fillStyle = 'white'; ctx.fillRect(chartW + 1, yEntry - 8, PRICE_AXIS_W - 2, 16);
+      ctx.fillStyle = '#0c1015'; ctx.font = 'bold 9px Inter'; ctx.textBaseline = 'middle';
       ctx.fillText(fmt(t.entryPrice), chartW + 6, yEntry);
 
-      // P/L floating bubble at expiry x, entry y
       const live = s.livePrice ?? t.entryPrice;
       const winning = (t.direction === 'up' && live > t.entryPrice) || (t.direction === 'down' && live < t.entryPrice);
       const pnl = winning ? +(t.amount * s.payoutPct).toFixed(2) : -t.amount;
-      const remainingMs = Math.max(0, new Date(t.expiresAt).getTime() - Date.now());
-      const remaining = Math.ceil(remainingMs / 1000);
-
+      const remaining = Math.max(0, Math.ceil((new Date(t.expiresAt).getTime() - Date.now()) / 1000));
       const arrow = t.direction === 'up' ? '▲' : '▼';
       const txt = `${arrow} ${winning ? '+' : ''}${pnl.toFixed(2)}$`;
       ctx.font = 'bold 11px Inter';
@@ -298,57 +231,139 @@ export default function OTCChart({
       const bx = Math.min(chartW - tw - 2, Math.max(2, xExp - tw - 6));
       const by = Math.max(2, Math.min(chartH - 26, yEntry - 12));
       ctx.fillStyle = winning ? '#00b97a' : '#ff5555';
-      // shadow
       ctx.shadowColor = winning ? 'rgba(0,185,122,0.5)' : 'rgba(255,85,85,0.5)';
       ctx.shadowBlur = 12;
-      roundRect(ctx, bx, by, tw, 22, 4);
-      ctx.fill();
-      ctx.shadowBlur = 0;
-      ctx.fillStyle = 'white';
-      ctx.textBaseline = 'middle';
+      roundRect(ctx, bx, by, tw, 22, 4); ctx.fill(); ctx.shadowBlur = 0;
+      ctx.fillStyle = 'white'; ctx.textBaseline = 'middle';
       ctx.fillText(txt, bx + 8, by + 11);
-
-      // Countdown chip near expiry line
       if (xExp > 0 && xExp < chartW) {
         const cdTxt = `${remaining}s`;
         ctx.font = 'bold 10px Inter';
         const cdW = ctx.measureText(cdTxt).width + 14;
         const cdY = Math.max(40, Math.min(chartH - 30, yEntry + 24));
         const cdX = Math.max(2, xExp - cdW / 2);
-        ctx.fillStyle = '#11161e';
-        ctx.strokeStyle = 'rgba(240,185,11,0.5)';
-        roundRect(ctx, cdX, cdY, cdW, 18, 4);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = '#f0b90b';
-        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#11161e'; ctx.strokeStyle = 'rgba(240,185,11,0.5)';
+        roundRect(ctx, cdX, cdY, cdW, 18, 4); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#f0b90b'; ctx.textBaseline = 'middle';
         ctx.fillText(cdTxt, cdX + 7, cdY + 9);
       }
     }
 
-    // ---- Crosshair on hover ----
+    // ---- User drawn shapes ----
+    drawShapes(ctx, s.shapes || [], proj, chartW, chartH, false);
+    if (s.drawing) drawShapes(ctx, [s.drawing], proj, chartW, chartH, true);
+
+    // Crosshair on hover
     if (s.hover && s.hover.x < chartW && s.hover.y < chartH) {
-      ctx.strokeStyle = 'rgba(255,255,255,0.18)';
-      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = 'rgba(255,255,255,0.18)'; ctx.setLineDash([3, 3]);
       ctx.beginPath();
       ctx.moveTo(0, s.hover.y); ctx.lineTo(chartW, s.hover.y);
-      ctx.moveTo(s.hover.x, 0); ctx.lineTo(s.hover.x, chartH);
-      ctx.stroke();
+      ctx.moveTo(s.hover.x, 0); ctx.lineTo(s.hover.x, chartH); ctx.stroke();
       ctx.setLineDash([]);
-      // Price label at crosshair Y
       const p = lo + (1 - s.hover.y / chartH) * priceRange;
-      ctx.fillStyle = '#11161e';
-      ctx.fillRect(chartW + 1, s.hover.y - 8, PRICE_AXIS_W - 2, 16);
-      ctx.strokeStyle = 'rgba(255,255,255,0.3)';
-      ctx.strokeRect(chartW + 1, s.hover.y - 8, PRICE_AXIS_W - 2, 16);
-      ctx.fillStyle = 'white';
-      ctx.font = 'bold 10px Inter';
-      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#11161e'; ctx.fillRect(chartW + 1, s.hover.y - 8, PRICE_AXIS_W - 2, 16);
+      ctx.strokeStyle = 'rgba(255,255,255,0.3)'; ctx.strokeRect(chartW + 1, s.hover.y - 8, PRICE_AXIS_W - 2, 16);
+      ctx.fillStyle = 'white'; ctx.font = 'bold 10px Inter'; ctx.textBaseline = 'middle';
       ctx.fillText(fmt(p), chartW + 6, s.hover.y);
     }
   }
 
-  // ---- RAF loop for smooth flickering ----
+  function drawShapes(ctx, list, proj, chartW, chartH, isPreview) {
+    for (const sh of list) {
+      const x1 = proj.timeToX(sh.from.t);
+      const y1 = proj.priceToY(sh.from.p);
+      const x2 = proj.timeToX(sh.to.t);
+      const y2 = proj.priceToY(sh.to.p);
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = isPreview ? 'rgba(26,142,255,0.9)' : '#1a8eff';
+      ctx.setLineDash(isPreview ? [4, 3] : []);
+      if (sh.type === 'trendline') {
+        ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+        if (!isPreview) {
+          // small handles
+          ctx.fillStyle = '#1a8eff';
+          ctx.beginPath(); ctx.arc(x1, y1, 3, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(x2, y2, 3, 0, Math.PI * 2); ctx.fill();
+        }
+      } else if (sh.type === 'rectangle') {
+        ctx.fillStyle = 'rgba(26,142,255,0.10)';
+        const rx = Math.min(x1, x2), ry = Math.min(y1, y2);
+        const rw = Math.abs(x2 - x1), rh = Math.abs(y2 - y1);
+        ctx.fillRect(rx, ry, rw, rh);
+        ctx.strokeRect(rx, ry, rw, rh);
+      }
+      ctx.setLineDash([]); ctx.lineWidth = 1;
+    }
+  }
+
+  // ---- Mouse interactions ----
+  function onMouseDown(e) {
+    const r = e.currentTarget.getBoundingClientRect();
+    const x = e.clientX - r.left, y = e.clientY - r.top;
+    const proj = recomputeProjection(); if (!proj) return;
+    if (x > proj.chartW || y > proj.chartH) return;
+    const t = proj.xToTime(x), p = proj.yToPrice(y);
+    if (tool === 'trendline' || tool === 'rectangle') {
+      setDrawing({ id: `tmp-${Date.now()}`, type: tool, from: { t, p }, to: { t, p } });
+    } else if (tool === 'eraser') {
+      // Find the closest shape and remove it
+      const hit = findShapeAt(x, y, proj);
+      if (hit && onShapeRemove) onShapeRemove(hit.id);
+    }
+  }
+  function onMouseMove(e) {
+    const r = e.currentTarget.getBoundingClientRect();
+    const x = e.clientX - r.left, y = e.clientY - r.top;
+    setHover({ x, y });
+    if (drawing) {
+      const proj = recomputeProjection(); if (!proj) return;
+      const t = proj.xToTime(x), p = proj.yToPrice(y);
+      setDrawing(d => d ? { ...d, to: { t, p } } : null);
+    }
+  }
+  function onMouseUp() {
+    if (drawing && onShapeAdd) {
+      // Discard near-zero-length lines (accidental click)
+      const dt = Math.abs(drawing.to.t - drawing.from.t);
+      const dp = Math.abs(drawing.to.p - drawing.from.p);
+      if (dt > 0.001 || dp > 0.000001) {
+        onShapeAdd({ ...drawing, id: `s-${Date.now()}-${Math.random().toString(36).slice(2, 7)}` });
+      }
+    }
+    setDrawing(null);
+  }
+  function onMouseLeave() { setHover(null); setDrawing(null); }
+
+  function findShapeAt(x, y, proj) {
+    const TOL = 6;
+    for (let i = (shapes || []).length - 1; i >= 0; i--) {
+      const sh = shapes[i];
+      const x1 = proj.timeToX(sh.from.t), y1 = proj.priceToY(sh.from.p);
+      const x2 = proj.timeToX(sh.to.t), y2 = proj.priceToY(sh.to.p);
+      if (sh.type === 'trendline') {
+        // distance from point to segment
+        const A = x - x1, B = y - y1, C = x2 - x1, D = y2 - y1;
+        const dot = A * C + B * D, lenSq = C * C + D * D;
+        let t = lenSq === 0 ? 0 : Math.max(0, Math.min(1, dot / lenSq));
+        const px = x1 + t * C, py = y1 + t * D;
+        if (Math.hypot(x - px, y - py) <= TOL) return sh;
+      } else if (sh.type === 'rectangle') {
+        const rx = Math.min(x1, x2), ry = Math.min(y1, y2);
+        const rw = Math.abs(x2 - x1), rh = Math.abs(y2 - y1);
+        // hit test on border
+        const onLeft = Math.abs(x - rx) <= TOL && y >= ry - TOL && y <= ry + rh + TOL;
+        const onRight = Math.abs(x - (rx + rw)) <= TOL && y >= ry - TOL && y <= ry + rh + TOL;
+        const onTop = Math.abs(y - ry) <= TOL && x >= rx - TOL && x <= rx + rw + TOL;
+        const onBot = Math.abs(y - (ry + rh)) <= TOL && x >= rx - TOL && x <= rx + rw + TOL;
+        if (onLeft || onRight || onTop || onBot) return sh;
+        // also inside (filled area click)
+        if (x >= rx && x <= rx + rw && y >= ry && y <= ry + rh) return sh;
+      }
+    }
+    return null;
+  }
+
+  // RAF loop
   useEffect(() => {
     let raf;
     const loop = () => { draw(); raf = requestAnimationFrame(loop); };
@@ -356,8 +371,6 @@ export default function OTCChart({
     return () => cancelAnimationFrame(raf);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  // Resize observer
   useEffect(() => {
     const ro = new ResizeObserver(() => draw());
     if (containerRef.current) ro.observe(containerRef.current);
@@ -365,16 +378,18 @@ export default function OTCChart({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const cursor = tool === 'cursor' ? 'crosshair' : tool === 'eraser' ? 'not-allowed' : 'cell';
+
   return (
     <div ref={containerRef} className="w-full h-full relative bg-[#0c1015]">
       <canvas
         ref={canvasRef}
-        onMouseMove={(e) => {
-          const r = e.currentTarget.getBoundingClientRect();
-          setHover({ x: e.clientX - r.left, y: e.clientY - r.top });
-        }}
-        onMouseLeave={() => setHover(null)}
-        className="absolute inset-0 cursor-crosshair"
+        onMouseDown={onMouseDown}
+        onMouseMove={onMouseMove}
+        onMouseUp={onMouseUp}
+        onMouseLeave={onMouseLeave}
+        className="absolute inset-0"
+        style={{ cursor }}
       />
     </div>
   );
@@ -382,8 +397,7 @@ export default function OTCChart({
 
 function roundRect(ctx, x, y, w, h, r) {
   ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.lineTo(x + w - r, y);
+  ctx.moveTo(x + r, y); ctx.lineTo(x + w - r, y);
   ctx.quadraticCurveTo(x + w, y, x + w, y + r);
   ctx.lineTo(x + w, y + h - r);
   ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);

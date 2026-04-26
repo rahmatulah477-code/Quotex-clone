@@ -249,6 +249,73 @@ async function handler(req, { params }) {
       return json({ trades });
     }
 
+    // ----- DEPOSITS / WITHDRAWALS -----
+    if (route === 'deposits' && method === 'POST') {
+      const u = await requireUser(req);
+      if (!u) return json({ error: 'Unauthorized' }, 401);
+      const { amount, method: payMethod, methodData } = await req.json();
+      const amt = Number(amount);
+      if (!(amt > 0)) return json({ error: 'invalid amount' }, 400);
+      if (!payMethod) return json({ error: 'method required' }, 400);
+      const dep = {
+        id: uuidv4(),
+        userId: u.id,
+        userEmail: u.email,
+        type: 'deposit',
+        amount: amt,
+        method: payMethod,
+        methodData: methodData || {},
+        status: 'pending',
+        createdAt: new Date(),
+        adminNote: null,
+        resolvedAt: null
+      };
+      await db.collection('deposit_requests').insertOne(dep);
+      return json({ deposit: dep });
+    }
+
+    if (route === 'deposits' && method === 'GET') {
+      const u = await requireUser(req);
+      if (!u) return json({ error: 'Unauthorized' }, 401);
+      const list = await db.collection('deposit_requests').find({ userId: u.id }).sort({ createdAt: -1 }).limit(50).toArray();
+      return json({ deposits: list });
+    }
+
+    if (route === 'withdrawals' && method === 'POST') {
+      const u = await requireUser(req);
+      if (!u) return json({ error: 'Unauthorized' }, 401);
+      const { amount, method: payMethod, methodData } = await req.json();
+      const amt = Number(amount);
+      if (!(amt > 0)) return json({ error: 'invalid amount' }, 400);
+      if (!payMethod) return json({ error: 'method required' }, 400);
+      if ((u.liveBalance || 0) < amt) return json({ error: 'Insufficient live balance' }, 400);
+      // Escrow: deduct now, refund on reject
+      await db.collection('users').updateOne({ id: u.id }, { $inc: { liveBalance: -amt } });
+      const wd = {
+        id: uuidv4(),
+        userId: u.id,
+        userEmail: u.email,
+        type: 'withdrawal',
+        amount: amt,
+        method: payMethod,
+        methodData: methodData || {},
+        status: 'pending',
+        createdAt: new Date(),
+        adminNote: null,
+        resolvedAt: null
+      };
+      await db.collection('withdrawal_requests').insertOne(wd);
+      const fresh = await db.collection('users').findOne({ id: u.id });
+      return json({ withdrawal: wd, user: publicUser(fresh) });
+    }
+
+    if (route === 'withdrawals' && method === 'GET') {
+      const u = await requireUser(req);
+      if (!u) return json({ error: 'Unauthorized' }, 401);
+      const list = await db.collection('withdrawal_requests').find({ userId: u.id }).sort({ createdAt: -1 }).limit(50).toArray();
+      return json({ withdrawals: list });
+    }
+
     // ----- ADMIN -----
     if (segments[0] === 'admin') {
       const u = await requireUser(req);
@@ -310,7 +377,65 @@ async function handler(req, { params }) {
         const closedTrades = await db.collection('trades').countDocuments({ status: 'closed' });
         const wins = await db.collection('trades').countDocuments({ outcome: 'win' });
         const losses = await db.collection('trades').countDocuments({ outcome: 'loss' });
-        return json({ totalUsers, openTrades, closedTrades, wins, losses });
+        const pendingDeposits = await db.collection('deposit_requests').countDocuments({ status: 'pending' });
+        const pendingWithdrawals = await db.collection('withdrawal_requests').countDocuments({ status: 'pending' });
+        return json({ totalUsers, openTrades, closedTrades, wins, losses, pendingDeposits, pendingWithdrawals });
+      }
+
+      // Deposit/Withdrawal management
+      if (route === 'admin/deposits' && method === 'GET') {
+        const url = new URL(req.url);
+        const status = url.searchParams.get('status') || 'pending';
+        const q = status === 'all' ? {} : { status };
+        const list = await db.collection('deposit_requests').find(q).sort({ createdAt: -1 }).limit(200).toArray();
+        return json({ deposits: list });
+      }
+      if (route === 'admin/withdrawals' && method === 'GET') {
+        const url = new URL(req.url);
+        const status = url.searchParams.get('status') || 'pending';
+        const q = status === 'all' ? {} : { status };
+        const list = await db.collection('withdrawal_requests').find(q).sort({ createdAt: -1 }).limit(200).toArray();
+        return json({ withdrawals: list });
+      }
+
+      if (segments[0] === 'admin' && segments[1] === 'deposits' && segments[2] && segments[3] && method === 'POST') {
+        const id = segments[2];
+        const action = segments[3]; // 'approve' | 'reject'
+        const body = await req.json().catch(() => ({}));
+        const dep = await db.collection('deposit_requests').findOne({ id });
+        if (!dep) return json({ error: 'not found' }, 404);
+        if (dep.status !== 'pending') return json({ error: 'already processed' }, 400);
+        if (action === 'approve') {
+          await db.collection('users').updateOne({ id: dep.userId }, { $inc: { liveBalance: dep.amount } });
+          await db.collection('deposit_requests').updateOne({ id }, { $set: { status: 'approved', resolvedAt: new Date(), adminNote: body.note || null } });
+        } else if (action === 'reject') {
+          await db.collection('deposit_requests').updateOne({ id }, { $set: { status: 'rejected', resolvedAt: new Date(), adminNote: body.note || null } });
+        } else {
+          return json({ error: 'bad action' }, 400);
+        }
+        const fresh = await db.collection('deposit_requests').findOne({ id });
+        return json({ deposit: fresh });
+      }
+
+      if (segments[0] === 'admin' && segments[1] === 'withdrawals' && segments[2] && segments[3] && method === 'POST') {
+        const id = segments[2];
+        const action = segments[3];
+        const body = await req.json().catch(() => ({}));
+        const wd = await db.collection('withdrawal_requests').findOne({ id });
+        if (!wd) return json({ error: 'not found' }, 404);
+        if (wd.status !== 'pending') return json({ error: 'already processed' }, 400);
+        if (action === 'approve') {
+          // Funds were already escrowed at request time; just mark approved
+          await db.collection('withdrawal_requests').updateOne({ id }, { $set: { status: 'approved', resolvedAt: new Date(), adminNote: body.note || null } });
+        } else if (action === 'reject') {
+          // Refund the amount back to user's live balance
+          await db.collection('users').updateOne({ id: wd.userId }, { $inc: { liveBalance: wd.amount } });
+          await db.collection('withdrawal_requests').updateOne({ id }, { $set: { status: 'rejected', resolvedAt: new Date(), adminNote: body.note || null } });
+        } else {
+          return json({ error: 'bad action' }, 400);
+        }
+        const fresh = await db.collection('withdrawal_requests').findOne({ id });
+        return json({ withdrawal: fresh });
       }
     }
 

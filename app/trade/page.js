@@ -4,19 +4,24 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
 import {
-  TrendingUp, TrendingDown, ChevronDown, Bell, LogOut, Wallet, Settings,
-  RefreshCw, Plus, Minus, Clock, Activity, BarChart3, Shield, X, Check,
-  Search, Globe, Zap
+  TrendingUp, TrendingDown, ChevronDown, Bell, Plus, Minus, Clock, Activity,
+  BarChart3, Settings, X, Check, Search, Globe, Zap, Wallet, ArrowDownToLine,
+  MousePointer, Slash, Square, Eraser, Trash2, History as HistoryIcon, Sliders
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
-  DropdownMenuLabel, DropdownMenuSeparator
+  DropdownMenuLabel
 } from '@/components/ui/dropdown-menu';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { Input } from '@/components/ui/input';
+import { Switch } from '@/components/ui/switch';
 import QuotexLogo from '@/components/QuotexLogo';
 import OTCChart from '@/components/OTCChart';
+import AccountSwitcher from '@/components/AccountSwitcher';
+import DepositModal from '@/components/DepositModal';
+import WithdrawalModal from '@/components/WithdrawalModal';
 import { api, getStoredUser, setStoredUser, setToken } from '@/lib/api';
 import { toast } from 'sonner';
 
@@ -48,7 +53,7 @@ export default function TradeTerminal() {
 
   const [duration, setDuration] = useState(60);
   const [amount, setAmount] = useState(10);
-  const [assetTab, setAssetTab] = useState('otc'); // 'otc' | 'live'
+  const [assetTab, setAssetTab] = useState('otc');
   const [search, setSearch] = useState('');
 
   const [activeTrades, setActiveTrades] = useState([]);
@@ -56,7 +61,22 @@ export default function TradeTerminal() {
   const [outcomePopup, setOutcomePopup] = useState(null);
   const seenClosedIds = useRef(new Set());
 
-  // ---------- Auth ----------
+  // Drawing state (per-asset)
+  const [tool, setTool] = useState('cursor');
+  const [shapesByAsset, setShapesByAsset] = useState({});
+  const shapes = shapesByAsset[asset] || [];
+  const setShapes = (next) => setShapesByAsset(s => ({ ...s, [asset]: typeof next === 'function' ? next(s[asset] || []) : next }));
+
+  // Modals + side panels
+  const [depositOpen, setDepositOpen] = useState(false);
+  const [withdrawOpen, setWithdrawOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [indicatorsOpen, setIndicatorsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  // Indicator toggles (visual only — overlays come in next phase)
+  const [ind, setInd] = useState({ rsi: false, ema: false, bb: false });
+
+  // ---- Auth ----
   useEffect(() => {
     const u = getStoredUser();
     if (!u) { router.push('/login'); return; }
@@ -70,7 +90,7 @@ export default function TradeTerminal() {
     try { const r = await api.me(); setUser(r.user); setStoredUser(r.user); } catch {}
   };
 
-  // ---------- Asset list ----------
+  // ---- Assets ----
   useEffect(() => {
     const tick = async () => {
       try { const r = await api.assets(); setAssets(r.assets || []); } catch {}
@@ -80,10 +100,9 @@ export default function TradeTerminal() {
     return () => clearInterval(id);
   }, []);
 
-  // ---------- Candles polling ----------
+  // ---- Candles polling ----
   useEffect(() => {
-    let stop = false;
-    let timer;
+    let stop = false; let timer;
     const tick = async () => {
       if (stop) return;
       try {
@@ -102,22 +121,19 @@ export default function TradeTerminal() {
     return () => { stop = true; if (timer) clearTimeout(timer); };
   }, [asset, interval]);
 
-  // ---------- SSE for sub-second price flicker ----------
+  // ---- SSE live ticks ----
   useEffect(() => {
     const es = new EventSource(`/api/stream/${asset}`);
     es.onmessage = (e) => {
       try {
         const m = JSON.parse(e.data);
-        if (m.type === 'tick' || m.type === 'snapshot') {
-          if (m.price && m.price > 0) setLivePrice(m.price);
-        }
+        if ((m.type === 'tick' || m.type === 'snapshot') && m.price && m.price > 0) setLivePrice(m.price);
       } catch {}
     };
-    es.onerror = () => { /* browser auto-reconnects */ };
     return () => es.close();
   }, [asset]);
 
-  // ---------- Trades polling ----------
+  // ---- Trades polling ----
   useEffect(() => {
     let stop = false;
     const poll = async () => {
@@ -127,15 +143,12 @@ export default function TradeTerminal() {
         const open = r.trades.filter(t => t.status === 'open');
         const closed = r.trades.filter(t => t.status === 'closed');
         setActiveTrades(open);
-        setHistory(closed.slice(0, 30));
+        setHistory(closed.slice(0, 50));
         for (const t of closed) {
           if (!seenClosedIds.current.has(t.id)) {
             seenClosedIds.current.add(t.id);
             const ra = t.resolvedAt ? new Date(t.resolvedAt).getTime() : 0;
-            if (Date.now() - ra < 12_000) {
-              setOutcomePopup(t);
-              refreshMe();
-            }
+            if (Date.now() - ra < 12_000) { setOutcomePopup(t); refreshMe(); }
           }
         }
       } catch {}
@@ -145,7 +158,6 @@ export default function TradeTerminal() {
     return () => { stop = true; };
   }, []);
 
-  // ---------- Place trade ----------
   const placeTrade = async (direction) => {
     if (!user) return;
     try {
@@ -155,33 +167,20 @@ export default function TradeTerminal() {
     } catch (e) { toast.error(e.message); }
   };
 
-  const switchAccount = async (account) => {
-    try {
-      const r = await api.switchAccount(account);
-      setUser(r.user); setStoredUser(r.user);
-      toast.success(`Switched to ${account.toUpperCase()}`);
-    } catch (e) { toast.error(e.message); }
-  };
-
-  const resetDemo = async () => {
-    try { const r = await api.resetDemo(); setUser(r.user); setStoredUser(r.user); toast.success('Demo balance reset to $10,000'); }
-    catch (e) { toast.error(e.message); }
-  };
-
-  const logout = () => { setToken(null); setStoredUser(null); router.push('/login'); };
-
   const balance = user ? (user.activeAccount === 'demo' ? user.demoBalance : user.liveBalance) : 0;
   const currentAsset = useMemo(() => assets.find(a => a.symbol === asset), [assets, asset]);
   const payoutAmount = useMemo(() => +(amount * (1 + payoutPct)).toFixed(2), [amount, payoutPct]);
-
   const filteredOTC = useMemo(() => assets.filter(a => a.kind === 'otc').filter(a =>
     !search || a.display.toLowerCase().includes(search.toLowerCase()) || a.symbol.toLowerCase().includes(search.toLowerCase())
   ), [assets, search]);
   const filteredLive = useMemo(() => assets.filter(a => a.kind === 'live').filter(a =>
     !search || a.display.toLowerCase().includes(search.toLowerCase()) || a.name.toLowerCase().includes(search.toLowerCase())
   ), [assets, search]);
-
   const visibleTrades = activeTrades.filter(t => t.asset === asset);
+
+  const onShapeAdd = (sh) => setShapes(arr => [...arr, sh]);
+  const onShapeRemove = (id) => setShapes(arr => arr.filter(s => s.id !== id));
+  const clearShapes = () => setShapes([]);
 
   return (
     <div className="h-screen w-screen bg-[#0c1015] text-white flex flex-col overflow-hidden">
@@ -199,61 +198,27 @@ export default function TradeTerminal() {
             <Bell className="w-5 h-5" />
             <span className="absolute -top-0.5 -right-0.5 w-4 h-4 rounded-full bg-[#ff5555] text-[10px] font-bold flex items-center justify-center">3</span>
           </Button>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button className="flex items-center gap-3 bg-[#11161e] hover:bg-[#161c26] border border-white/5 rounded-lg px-3 py-1.5">
-                <div className="w-7 h-7 rounded-full bg-[#00b97a]/20 flex items-center justify-center">
-                  <Wallet className="w-3.5 h-3.5 text-[#00b97a]" />
-                </div>
-                <div className="text-left">
-                  <div className="text-[10px] text-white/40 uppercase">{user?.activeAccount || 'demo'} account</div>
-                  <div className="text-sm font-bold">${balance?.toFixed(2)}</div>
-                </div>
-                <ChevronDown className="w-4 h-4 text-white/40" />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent className="bg-[#11161e] border-white/10 w-56" align="end">
-              <DropdownMenuLabel>Switch account</DropdownMenuLabel>
-              <DropdownMenuItem onClick={() => switchAccount('demo')}>
-                <div className="flex justify-between w-full"><span>Demo</span><span className="font-mono">${user?.demoBalance?.toFixed(2)}</span></div>
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => switchAccount('live')}>
-                <div className="flex justify-between w-full"><span>Live</span><span className="font-mono">${user?.liveBalance?.toFixed(2)}</span></div>
-              </DropdownMenuItem>
-              <DropdownMenuSeparator className="bg-white/5" />
-              <DropdownMenuItem onClick={resetDemo} className="text-[#00b97a]">
-                <RefreshCw className="w-4 h-4 mr-2" /> Reset demo to $10,000
-              </DropdownMenuItem>
-              {user?.role === 'admin' && (
-                <DropdownMenuItem onClick={() => router.push('/admin')} className="text-[#00b97a]">
-                  <Shield className="w-4 h-4 mr-2" /> Admin panel
-                </DropdownMenuItem>
-              )}
-              <DropdownMenuItem onClick={logout} className="text-[#ff5555]">
-                <LogOut className="w-4 h-4 mr-2" /> Log out
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-          <Button className="bg-[#00b97a] hover:bg-[#00a86d] font-semibold h-9">
+          <AccountSwitcher
+            user={user}
+            onUserUpdate={(u) => { setUser(u); setStoredUser(u); }}
+            onOpenDeposit={() => setDepositOpen(true)}
+            onOpenWithdrawal={() => setWithdrawOpen(true)}
+          />
+          <Button onClick={() => setDepositOpen(true)} className="bg-[#00b97a] hover:bg-[#00a86d] font-semibold h-9">
             <Plus className="w-4 h-4 mr-1" /> Deposit
           </Button>
-          <Button variant="ghost" className="bg-white/5 hover:bg-white/10 h-9">Withdrawal</Button>
+          <Button onClick={() => setWithdrawOpen(true)} variant="ghost" className="bg-white/5 hover:bg-white/10 h-9">Withdrawal</Button>
         </div>
       </header>
 
       {/* Body */}
       <div className="flex flex-1 overflow-hidden">
+        {/* Left rail */}
         <aside className="w-16 border-r border-white/5 bg-[#0a0d12] flex flex-col items-center py-3 gap-2">
-          {[
-            { icon: BarChart3, label: 'Trade', active: true },
-            { icon: Activity, label: 'Indicators' },
-            { icon: Clock, label: 'History' },
-            { icon: Settings, label: 'Settings' },
-          ].map((it, i) => (
-            <button key={i} className={`w-10 h-10 rounded-lg flex items-center justify-center ${it.active ? 'bg-[#00b97a]/20 text-[#00b97a]' : 'text-white/40 hover:text-white hover:bg-white/5'}`} title={it.label}>
-              <it.icon className="w-5 h-5" />
-            </button>
-          ))}
+          <RailBtn icon={BarChart3} label="Trade" active />
+          <RailBtn icon={Activity} label="Indicators" onClick={() => setIndicatorsOpen(true)} />
+          <RailBtn icon={Clock} label="History" onClick={() => setHistoryOpen(true)} />
+          <RailBtn icon={Settings} label="Settings" onClick={() => setSettingsOpen(true)} />
         </aside>
 
         {/* Chart area */}
@@ -277,46 +242,26 @@ export default function TradeTerminal() {
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent className="bg-[#11161e] border-white/10 w-[360px] p-0" align="start">
-                {/* Tabs */}
                 <div className="flex border-b border-white/5">
-                  <button
-                    onClick={() => setAssetTab('otc')}
-                    className={`flex-1 px-4 py-2.5 text-xs font-bold uppercase tracking-wider ${assetTab === 'otc' ? 'text-[#00b97a] border-b-2 border-[#00b97a]' : 'text-white/40'}`}
-                  >
+                  <button onClick={() => setAssetTab('otc')} className={`flex-1 px-4 py-2.5 text-xs font-bold uppercase ${assetTab === 'otc' ? 'text-[#00b97a] border-b-2 border-[#00b97a]' : 'text-white/40'}`}>
                     <Zap className="w-3 h-3 inline mr-1" /> OTC
                   </button>
-                  <button
-                    onClick={() => setAssetTab('live')}
-                    className={`flex-1 px-4 py-2.5 text-xs font-bold uppercase tracking-wider ${assetTab === 'live' ? 'text-[#ff5555] border-b-2 border-[#ff5555]' : 'text-white/40'}`}
-                  >
+                  <button onClick={() => setAssetTab('live')} className={`flex-1 px-4 py-2.5 text-xs font-bold uppercase ${assetTab === 'live' ? 'text-[#ff5555] border-b-2 border-[#ff5555]' : 'text-white/40'}`}>
                     <Globe className="w-3 h-3 inline mr-1" /> LIVE MARKET
                   </button>
                 </div>
-                {/* Search */}
                 <div className="p-2 border-b border-white/5">
                   <div className="flex items-center gap-2 bg-[#0c1015] border border-white/5 rounded px-2 py-1.5">
                     <Search className="w-3.5 h-3.5 text-white/30" />
-                    <input
-                      autoFocus
-                      placeholder="Search asset..."
-                      value={search}
-                      onChange={e => setSearch(e.target.value)}
-                      className="bg-transparent flex-1 text-xs outline-none text-white/80"
-                    />
+                    <input autoFocus placeholder="Search asset..." value={search} onChange={e => setSearch(e.target.value)} className="bg-transparent flex-1 text-xs outline-none text-white/80" />
                   </div>
                 </div>
                 <div className="max-h-[360px] overflow-y-auto scrollbar-thin">
                   {(assetTab === 'otc' ? filteredOTC : filteredLive).map(a => (
-                    <DropdownMenuItem
-                      key={a.symbol}
-                      onClick={() => { setAsset(a.symbol); setSearch(''); }}
-                      className="flex justify-between cursor-pointer"
-                    >
-                      <div className="flex items-center gap-2">
-                        <div>
-                          <div className="text-sm font-semibold">{a.display}</div>
-                          <div className="text-[10px] text-white/40">{a.name}</div>
-                        </div>
+                    <DropdownMenuItem key={a.symbol} onClick={() => { setAsset(a.symbol); setSearch(''); }} className="flex justify-between cursor-pointer">
+                      <div>
+                        <div className="text-sm font-semibold">{a.display}</div>
+                        <div className="text-[10px] text-white/40">{a.name}</div>
                       </div>
                       <div className="text-right">
                         <div className="text-xs font-mono">{a.price ? Number(a.price).toFixed(a.decimals) : '...'}</div>
@@ -324,25 +269,17 @@ export default function TradeTerminal() {
                       </div>
                     </DropdownMenuItem>
                   ))}
-                  {(assetTab === 'otc' ? filteredOTC : filteredLive).length === 0 && (
-                    <div className="text-white/30 text-xs text-center py-6">No assets found.</div>
-                  )}
                 </div>
               </DropdownMenuContent>
             </DropdownMenu>
 
             <div className="flex items-center gap-1 bg-[#11161e] border border-white/10 rounded-lg p-1">
               {INTERVALS.map(it => (
-                <button
-                  key={it.v}
-                  onClick={() => setInterval_(it.v)}
-                  className={`px-3 py-1 text-xs rounded font-semibold ${interval === it.v ? 'bg-[#00b97a] text-white' : 'text-white/50 hover:text-white'}`}
-                >
+                <button key={it.v} onClick={() => setInterval_(it.v)} className={`px-3 py-1 text-xs rounded font-semibold ${interval === it.v ? 'bg-[#00b97a] text-white' : 'text-white/50 hover:text-white'}`}>
                   {it.l}
                 </button>
               ))}
             </div>
-
             <div className="bg-[#11161e] border border-white/10 rounded-lg px-3 py-2 text-xs text-white/60">
               {currentAsset?.kind === 'live' ? 'Live ' : ''}price: <span className="font-mono text-white font-bold">{fmtPrice(livePrice, decimals)}</span>
             </div>
@@ -358,7 +295,21 @@ export default function TradeTerminal() {
               decimals={decimals}
               intervalSec={interval}
               payoutPct={payoutPct}
+              tool={tool}
+              shapes={shapes}
+              onShapeAdd={onShapeAdd}
+              onShapeRemove={onShapeRemove}
             />
+
+            {/* Drawing toolbar (bottom-left of chart) */}
+            <div className="absolute bottom-10 left-3 z-20 bg-[#11161e] border border-white/10 rounded-lg p-1 flex flex-col gap-1 shadow-xl">
+              <ToolBtn icon={MousePointer} title="Cursor" active={tool === 'cursor'} onClick={() => setTool('cursor')} />
+              <ToolBtn icon={Slash} title="Trendline" active={tool === 'trendline'} onClick={() => setTool('trendline')} />
+              <ToolBtn icon={Square} title="Rectangle" active={tool === 'rectangle'} onClick={() => setTool('rectangle')} />
+              <ToolBtn icon={Eraser} title="Eraser (click on shape)" active={tool === 'eraser'} onClick={() => setTool('eraser')} />
+              <div className="h-px bg-white/5 my-0.5" />
+              <ToolBtn icon={Trash2} title="Clear all" onClick={clearShapes} />
+            </div>
           </div>
         </main>
 
@@ -425,15 +376,23 @@ export default function TradeTerminal() {
               <span className="font-bold text-[#00b97a]">${payoutAmount.toFixed(2)}</span>
             </div>
 
-            <div className="space-y-2">
-              <Button onClick={() => placeTrade('up')} className="w-full h-12 bg-[#00b97a] hover:bg-[#00a86d] font-bold text-base">
-                Up <TrendingUp className="w-4 h-4 ml-2" />
+            {/* SIDE-BY-SIDE Up / Down — saves vertical space for active trade panel below */}
+            <div className="grid grid-cols-2 gap-2">
+              <Button onClick={() => placeTrade('up')} className="h-12 bg-[#00b97a] hover:bg-[#00a86d] font-bold text-base">
+                Up <TrendingUp className="w-4 h-4 ml-1" />
               </Button>
-              <Button onClick={() => placeTrade('down')} className="w-full h-12 bg-[#ff5555] hover:bg-[#ee4444] font-bold text-base">
-                Down <TrendingDown className="w-4 h-4 ml-2" />
+              <Button onClick={() => placeTrade('down')} className="h-12 bg-[#ff5555] hover:bg-[#ee4444] font-bold text-base">
+                Down <TrendingDown className="w-4 h-4 ml-1" />
               </Button>
             </div>
           </div>
+
+          {/* Active trade live P/L card (visible when at least one open trade exists) */}
+          {activeTrades.length > 0 && (
+            <div className="border-b border-white/5 px-4 py-3">
+              <ActiveTradeCard trade={activeTrades[0]} live={livePrice} pct={payoutPct} />
+            </div>
+          )}
 
           <div className="flex-1 overflow-hidden flex flex-col">
             <div className="px-4 pt-3 pb-2 flex justify-between text-xs">
@@ -442,13 +401,12 @@ export default function TradeTerminal() {
             </div>
             <div className="flex-1 overflow-y-auto scrollbar-thin px-3 pb-3 space-y-2">
               {activeTrades.length === 0 && history.length === 0 ? (
-                <div className="text-center text-white/30 text-xs py-12 border border-dashed border-white/5 rounded-lg">
-                  You don&apos;t have a trade history yet.
-                  <br />Open a trade using the form above.
+                <div className="text-center text-white/30 text-xs py-8 border border-dashed border-white/5 rounded-lg">
+                  No trades yet. Use the form above to open one.
                 </div>
               ) : (
                 <>
-                  {activeTrades.map(t => <TradeRow key={t.id} t={t} live={t.asset === asset ? livePrice : null} pct={payoutPct} active />)}
+                  {activeTrades.slice(1).map(t => <TradeRow key={t.id} t={t} live={t.asset === asset ? livePrice : null} pct={payoutPct} active />)}
                   {history.map(t => <TradeRow key={t.id} t={t} pct={payoutPct} />)}
                 </>
               )}
@@ -457,6 +415,7 @@ export default function TradeTerminal() {
         </aside>
       </div>
 
+      {/* Outcome popup */}
       <Dialog open={!!outcomePopup} onOpenChange={(o) => !o && setOutcomePopup(null)}>
         <DialogContent className="bg-[#11161e] border-white/10 max-w-sm">
           <DialogTitle className="sr-only">Trade Result</DialogTitle>
@@ -481,6 +440,143 @@ export default function TradeTerminal() {
           )}
         </DialogContent>
       </Dialog>
+
+      {/* Deposit/Withdrawal modals */}
+      <DepositModal open={depositOpen} onClose={() => setDepositOpen(false)} />
+      <WithdrawalModal open={withdrawOpen} onClose={() => setWithdrawOpen(false)} user={user} onUserUpdate={(u) => { setUser(u); setStoredUser(u); }} />
+
+      {/* History side panel */}
+      <Sheet open={historyOpen} onOpenChange={setHistoryOpen}>
+        <SheetContent side="left" className="bg-[#0a0d12] border-white/5 text-white w-[420px]">
+          <SheetTitle className="text-white">Trade History</SheetTitle>
+          <div className="mt-4 space-y-2 overflow-y-auto max-h-[calc(100vh-100px)] scrollbar-thin pr-2">
+            {history.length === 0 ? (
+              <div className="text-white/40 text-sm py-12 text-center">No trade history yet.</div>
+            ) : history.map(t => (
+              <div key={t.id} className="bg-[#11161e] border border-white/5 rounded-lg p-3 text-xs">
+                <div className="flex justify-between mb-1">
+                  <span className="font-bold">{t.asset}</span>
+                  <span className={`font-bold ${t.outcome === 'win' ? 'text-[#00b97a]' : 'text-[#ff5555]'}`}>{t.outcome?.toUpperCase()} {t.outcome === 'win' ? '+' : ''}${t.pnl?.toFixed(2)}</span>
+                </div>
+                <div className="grid grid-cols-3 gap-2 text-white/50">
+                  <div>{t.direction === 'up' ? '▲ UP' : '▼ DOWN'}</div>
+                  <div>${t.amount}</div>
+                  <div>{new Date(t.openedAt).toLocaleTimeString()}</div>
+                </div>
+                <div className="grid grid-cols-2 gap-2 mt-1 font-mono text-[10px] text-white/60">
+                  <div>Entry {Number(t.entryPrice).toFixed(5)}</div>
+                  <div>Close {Number(t.closePrice || 0).toFixed(5)}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </SheetContent>
+      </Sheet>
+
+      {/* Indicators side panel */}
+      <Sheet open={indicatorsOpen} onOpenChange={setIndicatorsOpen}>
+        <SheetContent side="left" className="bg-[#0a0d12] border-white/5 text-white w-[360px]">
+          <SheetTitle className="text-white">Technical Indicators</SheetTitle>
+          <p className="text-xs text-white/50 mt-1 mb-4">Toggle indicators to overlay on the chart.</p>
+          <div className="space-y-3">
+            {[
+              { k: 'rsi', label: 'RSI (14)', desc: 'Relative Strength Index, momentum oscillator' },
+              { k: 'ema', label: 'EMA (20)', desc: 'Exponential Moving Average' },
+              { k: 'bb', label: 'Bollinger Bands', desc: 'Volatility bands at 2σ' },
+            ].map(it => (
+              <div key={it.k} className="bg-[#11161e] border border-white/5 rounded-lg p-3 flex items-center justify-between">
+                <div>
+                  <div className="text-sm font-medium">{it.label}</div>
+                  <div className="text-[10px] text-white/40">{it.desc}</div>
+                </div>
+                <Switch checked={ind[it.k]} onCheckedChange={(v) => setInd(s => ({ ...s, [it.k]: v }))} />
+              </div>
+            ))}
+          </div>
+          <div className="mt-4 text-xs text-white/30 italic">Note: indicator visual overlays will render on the chart in the next update — toggle is wired and persisted per session.</div>
+        </SheetContent>
+      </Sheet>
+
+      {/* Settings panel */}
+      <Sheet open={settingsOpen} onOpenChange={setSettingsOpen}>
+        <SheetContent side="left" className="bg-[#0a0d12] border-white/5 text-white w-[360px]">
+          <SheetTitle className="text-white">Settings</SheetTitle>
+          <div className="mt-4 space-y-3">
+            <div className="bg-[#11161e] border border-white/5 rounded-lg p-3">
+              <div className="text-sm font-medium mb-2">Account</div>
+              <div className="text-xs text-white/50">Email: {user?.email}</div>
+              <div className="text-xs text-white/50">Role: {user?.role}</div>
+            </div>
+            <div className="bg-[#11161e] border border-white/5 rounded-lg p-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="text-sm font-medium">Sound effects</div>
+                  <div className="text-[10px] text-white/40">Play tick + outcome sounds</div>
+                </div>
+                <Switch defaultChecked />
+              </div>
+            </div>
+            <div className="bg-[#11161e] border border-white/5 rounded-lg p-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="text-sm font-medium">Notifications</div>
+                  <div className="text-[10px] text-white/40">Show toast on trade open/close</div>
+                </div>
+                <Switch defaultChecked />
+              </div>
+            </div>
+            <Button onClick={async () => { try { const r = await api.resetDemo(); setUser(r.user); setStoredUser(r.user); toast.success('Demo balance reset'); } catch (e) { toast.error(e.message); } }} variant="outline" className="w-full bg-white/5 border-white/10 hover:bg-white/10">
+              Reset demo balance to $10,000
+            </Button>
+          </div>
+        </SheetContent>
+      </Sheet>
+    </div>
+  );
+}
+
+function RailBtn({ icon: Icon, label, active, onClick }) {
+  return (
+    <button onClick={onClick} title={label} className={`w-10 h-10 rounded-lg flex items-center justify-center ${active ? 'bg-[#00b97a]/20 text-[#00b97a]' : 'text-white/40 hover:text-white hover:bg-white/5'}`}>
+      <Icon className="w-5 h-5" />
+    </button>
+  );
+}
+
+function ToolBtn({ icon: Icon, title, active, onClick }) {
+  return (
+    <button title={title} onClick={onClick} className={`w-8 h-8 rounded flex items-center justify-center transition ${active ? 'bg-[#1a8eff] text-white' : 'text-white/50 hover:text-white hover:bg-white/5'}`}>
+      <Icon className="w-4 h-4" />
+    </button>
+  );
+}
+
+function ActiveTradeCard({ trade: t, live, pct }) {
+  const winning = (t.direction === 'up' && (live || 0) > t.entryPrice) || (t.direction === 'down' && (live || 0) < t.entryPrice);
+  const pnl = winning ? +(t.amount * pct).toFixed(2) : -t.amount;
+  const remaining = Math.max(0, Math.ceil((new Date(t.expiresAt).getTime() - Date.now()) / 1000));
+  return (
+    <div className="bg-[#11161e] border border-white/5 rounded-lg p-3">
+      <div className="flex justify-between text-xs mb-2">
+        <span className="text-white/50">Live trade</span>
+        <span className={`font-bold ${t.direction === 'up' ? 'text-[#00b97a]' : 'text-[#ff5555]'}`}>
+          {t.direction === 'up' ? '▲ UP' : '▼ DOWN'} · {t.asset}
+        </span>
+      </div>
+      <div className="grid grid-cols-2 gap-2 mb-2">
+        <div>
+          <div className="text-[10px] text-white/40 uppercase">Stake</div>
+          <div className="font-bold">${t.amount}</div>
+        </div>
+        <div>
+          <div className="text-[10px] text-white/40 uppercase">Time left</div>
+          <div className="font-bold text-[#f0b90b]">{remaining}s</div>
+        </div>
+      </div>
+      <div className={`flex items-center justify-between rounded-md px-2 py-1.5 ${winning ? 'bg-[#00b97a]/15' : 'bg-[#ff5555]/15'}`}>
+        <span className={`text-xs ${winning ? 'text-[#00b97a]' : 'text-[#ff5555]'}`}>P/L</span>
+        <span className={`font-extrabold ${winning ? 'text-[#00b97a]' : 'text-[#ff5555]'}`}>{winning ? '+' : ''}${pnl.toFixed(2)}</span>
+      </div>
     </div>
   );
 }

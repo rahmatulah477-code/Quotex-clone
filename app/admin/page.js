@@ -23,6 +23,8 @@ export default function AdminPanel() {
   const [users, setUsers] = useState([]);
   const [openTrades, setOpenTrades] = useState([]);
   const [closedTrades, setClosedTrades] = useState([]);
+  const [pendingDeposits, setPendingDeposits] = useState([]);
+  const [pendingWithdrawals, setPendingWithdrawals] = useState([]);
   const [stats, setStats] = useState({});
   const [settings, setSettings] = useState({ winRatio: 0.2, payoutRate: 1.8 });
   const [tab, setTab] = useState('trades');
@@ -37,18 +39,22 @@ export default function AdminPanel() {
 
   const refresh = async () => {
     try {
-      const [a, b, c, s, st] = await Promise.all([
+      const [a, b, c, s, st, dep, wd] = await Promise.all([
         api.adminUsers(),
         api.adminTrades('open'),
         api.adminTrades('closed'),
         api.getSettings(),
         api.adminStats(),
+        api.adminDeposits('pending'),
+        api.adminWithdrawals('pending'),
       ]);
       setUsers(a.users || []);
       setOpenTrades(b.trades || []);
       setClosedTrades((c.trades || []).slice(0, 50));
       setSettings(s.settings || { winRatio: 0.2, payoutRate: 1.8 });
       setStats(st || {});
+      setPendingDeposits(dep.deposits || []);
+      setPendingWithdrawals(wd.withdrawals || []);
     } catch (e) { toast.error(e.message); }
   };
 
@@ -81,6 +87,23 @@ export default function AdminPanel() {
     try {
       const r = await api.adminBalance(uid, account, delta);
       toast.success('Balance adjusted');
+      refresh();
+    } catch (e) { toast.error(e.message); }
+  };
+
+  const handleDeposit = async (id, action) => {
+    try {
+      if (action === 'approve') await api.approveDeposit(id);
+      else await api.rejectDeposit(id);
+      toast.success(`Deposit ${action}d`);
+      refresh();
+    } catch (e) { toast.error(e.message); }
+  };
+  const handleWithdrawal = async (id, action) => {
+    try {
+      if (action === 'approve') await api.approveWithdrawal(id);
+      else await api.rejectWithdrawal(id);
+      toast.success(`Withdrawal ${action}d`);
       refresh();
     } catch (e) { toast.error(e.message); }
   };
@@ -176,6 +199,12 @@ export default function AdminPanel() {
             <TabsTrigger value="trades">Open Trades ({openTrades.length})</TabsTrigger>
             <TabsTrigger value="history">Recent History ({closedTrades.length})</TabsTrigger>
             <TabsTrigger value="users">Users ({users.length})</TabsTrigger>
+            <TabsTrigger value="deposits">
+              Deposits {pendingDeposits.length > 0 && <span className="ml-1 px-1.5 rounded-full bg-[#f0b90b] text-black text-[10px] font-bold">{pendingDeposits.length}</span>}
+            </TabsTrigger>
+            <TabsTrigger value="withdrawals">
+              Withdrawals {pendingWithdrawals.length > 0 && <span className="ml-1 px-1.5 rounded-full bg-[#ff5555] text-white text-[10px] font-bold">{pendingWithdrawals.length}</span>}
+            </TabsTrigger>
           </TabsList>
 
           <TabsContent value="trades" className="mt-4">
@@ -231,6 +260,22 @@ export default function AdminPanel() {
               </CardContent>
             </Card>
           </TabsContent>
+
+          <TabsContent value="deposits" className="mt-4">
+            <Card className="bg-[#11161e] border-white/5">
+              <CardContent className="p-0">
+                <PaymentTable items={pendingDeposits} type="deposit" onAction={handleDeposit} />
+              </CardContent>
+            </Card>
+          </TabsContent>
+
+          <TabsContent value="withdrawals" className="mt-4">
+            <Card className="bg-[#11161e] border-white/5">
+              <CardContent className="p-0">
+                <PaymentTable items={pendingWithdrawals} type="withdrawal" onAction={handleWithdrawal} />
+              </CardContent>
+            </Card>
+          </TabsContent>
         </Tabs>
       </div>
     </div>
@@ -244,6 +289,47 @@ function StatCard({ icon: Icon, label, value, color }) {
         <Icon className="w-3.5 h-3.5" style={{ color }}/> {label}
       </div>
       <div className="text-2xl font-extrabold" style={{ color }}>{value}</div>
+    </div>
+  );
+}
+
+function PaymentTable({ items, type, onAction }) {
+  if (!items?.length) {
+    return <div className="text-white/40 text-sm text-center py-12">No pending {type} requests.</div>;
+  }
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-sm">
+        <thead className="bg-[#0a0d12] text-white/50 text-xs uppercase">
+          <tr>
+            <th className="text-left p-3">Created</th>
+            <th className="text-left p-3">User</th>
+            <th className="text-left p-3">Method</th>
+            <th className="text-left p-3">Details</th>
+            <th className="text-right p-3">Amount</th>
+            <th className="text-right p-3">Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map(it => (
+            <tr key={it.id} className="border-t border-white/5">
+              <td className="p-3 text-xs text-white/60">{new Date(it.createdAt).toLocaleString()}</td>
+              <td className="p-3 text-xs">{it.userEmail}</td>
+              <td className="p-3 font-bold">{it.method}</td>
+              <td className="p-3 text-xs text-white/60 font-mono max-w-[300px] truncate">
+                {Object.entries(it.methodData || {}).map(([k, v]) => `${k}=${v}`).join(' · ') || '—'}
+              </td>
+              <td className="p-3 text-right font-mono font-bold">${Number(it.amount).toFixed(2)}</td>
+              <td className="p-3 text-right">
+                <div className="flex gap-1 justify-end">
+                  <Button size="sm" className="h-7 px-2 text-xs bg-[#00b97a] hover:bg-[#00a86d]" onClick={() => onAction(it.id, 'approve')}>Approve</Button>
+                  <Button size="sm" className="h-7 px-2 text-xs bg-[#ff5555] hover:bg-[#ee4444]" onClick={() => onAction(it.id, 'reject')}>Reject</Button>
+                </div>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
