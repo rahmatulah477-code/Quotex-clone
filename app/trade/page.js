@@ -2,16 +2,16 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { motion } from 'framer-motion';
+import { motion, AnimatePresence } from 'framer-motion';
 import {
-  TrendingUp, TrendingDown, ChevronDown, Bell, Plus, Minus, Clock, Activity,
-  BarChart3, Settings, X, Check, Search, Globe, Zap, Wallet, ArrowDownToLine,
-  MousePointer, Slash, Square, Eraser, Trash2, History as HistoryIcon, Sliders
+  TrendingUp, TrendingDown, ChevronDown, ChevronUp, ChevronRight, ChevronLeft,
+  Bell, Plus, Minus, Clock, Activity, BarChart3, Settings, X, Check, Search,
+  Globe, Zap, Wallet, ArrowDownToLine, MousePointer, Slash, Square, Eraser,
+  Trash2, History as HistoryIcon, Sliders, Menu, Pencil
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
-  DropdownMenuLabel
 } from '@/components/ui/dropdown-menu';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
@@ -64,6 +64,7 @@ export default function TradeTerminal() {
   // Drawing state (per-asset)
   const [tool, setTool] = useState('cursor');
   const [shapesByAsset, setShapesByAsset] = useState({});
+  const [toolsOpen, setToolsOpen] = useState(false); // collapsible drawing toolbar
   const shapes = shapesByAsset[asset] || [];
   const setShapes = (next) => setShapesByAsset(s => ({ ...s, [asset]: typeof next === 'function' ? next(s[asset] || []) : next }));
 
@@ -73,6 +74,9 @@ export default function TradeTerminal() {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [indicatorsOpen, setIndicatorsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [mobilePanelOpen, setMobilePanelOpen] = useState(false); // trade form bottom sheet
+  const [mobileAssetsOpen, setMobileAssetsOpen] = useState(false);
   // Indicator toggles (visual only — overlays come in next phase)
   const [ind, setInd] = useState({ rsi: false, ema: false, bb: false });
 
@@ -182,13 +186,126 @@ export default function TradeTerminal() {
   const onShapeRemove = (id) => setShapes(arr => arr.filter(s => s.id !== id));
   const clearShapes = () => setShapes([]);
 
+  const pickAsset = (a) => { setAsset(a.symbol); setSearch(''); setMobileAssetsOpen(false); };
+
+  // ---------- Asset selector component (shared between mobile + desktop) ----------
+  const AssetList = ({ onPick }) => (
+    <>
+      <div className="flex border-b border-white/5">
+        <button onClick={() => setAssetTab('otc')} className={`flex-1 px-4 py-2.5 text-xs font-bold uppercase ${assetTab === 'otc' ? 'text-[#00b97a] border-b-2 border-[#00b97a]' : 'text-white/40'}`}>
+          <Zap className="w-3 h-3 inline mr-1" /> OTC
+        </button>
+        <button onClick={() => setAssetTab('live')} className={`flex-1 px-4 py-2.5 text-xs font-bold uppercase ${assetTab === 'live' ? 'text-[#ff5555] border-b-2 border-[#ff5555]' : 'text-white/40'}`}>
+          <Globe className="w-3 h-3 inline mr-1" /> LIVE MARKET
+        </button>
+      </div>
+      <div className="p-2 border-b border-white/5">
+        <div className="flex items-center gap-2 bg-[#0c1015] border border-white/5 rounded px-2 py-1.5">
+          <Search className="w-3.5 h-3.5 text-white/30" />
+          <input autoFocus placeholder="Search asset..." value={search} onChange={e => setSearch(e.target.value)} className="bg-transparent flex-1 text-xs outline-none text-white/80" />
+        </div>
+      </div>
+      <div className="max-h-[60vh] md:max-h-[360px] overflow-y-auto scrollbar-thin">
+        {(assetTab === 'otc' ? filteredOTC : filteredLive).map(a => (
+          <button key={a.symbol} onClick={() => onPick(a)} className="w-full flex justify-between items-center px-3 py-2.5 hover:bg-white/5 border-b border-white/[0.03] text-left">
+            <div>
+              <div className="text-sm font-semibold">{a.display}</div>
+              <div className="text-[10px] text-white/40">{a.name}</div>
+            </div>
+            <div className="text-right">
+              <div className="text-xs font-mono">{a.price ? Number(a.price).toFixed(a.decimals) : '...'}</div>
+              <div className="text-[10px] text-[#f0b90b] font-bold">{Math.round(a.payout * 100)}%</div>
+            </div>
+          </button>
+        ))}
+      </div>
+    </>
+  );
+
+  // ---------- Trade form (time + amount + up/down) — shared ----------
+  const TradeForm = ({ compact }) => (
+    <div className={compact ? '' : 'p-4 border-b border-white/5'}>
+      {!compact && (
+        <div className="flex items-center justify-between mb-3">
+          <div>
+            <div className="text-xs text-white/40 flex items-center gap-1">
+              Asset
+              {currentAsset?.kind === 'live' ? (
+                <span className="px-1 py-0.5 bg-[#ff5555]/20 text-[#ff5555] text-[8px] font-bold rounded animate-pulse">LIVE</span>
+              ) : (
+                <span className="px-1 py-0.5 bg-[#00b97a]/15 text-[#00b97a] text-[8px] font-bold rounded">OTC</span>
+              )}
+            </div>
+            <div className="text-lg font-bold">{currentAsset?.display || asset}</div>
+          </div>
+          <div className="text-[#f0b90b] font-bold text-lg">{Math.round(payoutPct * 100)}%</div>
+        </div>
+      )}
+
+      <div className="bg-[#11161e] rounded-lg p-3 border border-white/5 mb-3">
+        <div className="text-[10px] uppercase text-white/40 mb-1.5">Time</div>
+        <div className="flex items-center justify-between">
+          <button onClick={() => { const i = DURATIONS.findIndex(d => d.v === duration); if (i > 0) setDuration(DURATIONS[i - 1].v); }} className="w-8 h-8 rounded-md bg-white/5 hover:bg-white/10 flex items-center justify-center">
+            <Minus className="w-4 h-4" />
+          </button>
+          <div className="font-mono text-lg font-bold">
+            {Math.floor(duration / 60).toString().padStart(2, '0')}:{(duration % 60).toString().padStart(2, '0')}
+          </div>
+          <button onClick={() => { const i = DURATIONS.findIndex(d => d.v === duration); if (i < DURATIONS.length - 1) setDuration(DURATIONS[i + 1].v); }} className="w-8 h-8 rounded-md bg-white/5 hover:bg-white/10 flex items-center justify-center">
+            <Plus className="w-4 h-4" />
+          </button>
+        </div>
+        <div className="flex gap-1 mt-2">
+          {DURATIONS.map(d => (
+            <button key={d.v} onClick={() => setDuration(d.v)} className={`flex-1 text-[10px] py-1 rounded ${duration === d.v ? 'bg-[#00b97a] text-white' : 'bg-white/5 text-white/50 hover:text-white'}`}>
+              {d.l}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="bg-[#11161e] rounded-lg p-3 border border-white/5 mb-3">
+        <div className="text-[10px] uppercase text-white/40 mb-1.5">Investment</div>
+        <div className="flex items-center gap-2">
+          <button onClick={() => setAmount(a => Math.max(1, a - 1))} className="w-8 h-8 rounded-md bg-white/5 hover:bg-white/10 flex items-center justify-center">
+            <Minus className="w-4 h-4" />
+          </button>
+          <Input type="number" value={amount} onChange={e => setAmount(Math.max(1, Number(e.target.value)))} className="bg-transparent border-none text-center font-bold text-lg flex-1" />
+          <button onClick={() => setAmount(a => a + 1)} className="w-8 h-8 rounded-md bg-white/5 hover:bg-white/10 flex items-center justify-center">
+            <Plus className="w-4 h-4" />
+          </button>
+        </div>
+        <div className="flex gap-1 mt-2">
+          {[1, 10, 50, 100, 500].map(v => (
+            <button key={v} onClick={() => setAmount(v)} className="flex-1 text-[10px] py-1 rounded bg-white/5 hover:bg-white/10 text-white/60">${v}</button>
+          ))}
+        </div>
+      </div>
+
+      <div className="flex justify-between text-sm mb-3 px-1">
+        <span className="text-white/50">Payout</span>
+        <span className="font-bold text-[#00b97a]">${payoutAmount.toFixed(2)}</span>
+      </div>
+
+      <div className="grid grid-cols-2 gap-2">
+        <Button onClick={() => { placeTrade('up'); setMobilePanelOpen(false); }} className="h-12 bg-[#00b97a] hover:bg-[#00a86d] font-bold text-base">
+          Up <TrendingUp className="w-4 h-4 ml-1" />
+        </Button>
+        <Button onClick={() => { placeTrade('down'); setMobilePanelOpen(false); }} className="h-12 bg-[#ff5555] hover:bg-[#ee4444] font-bold text-base">
+          Down <TrendingDown className="w-4 h-4 ml-1" />
+        </Button>
+      </div>
+    </div>
+  );
+
   return (
-    <div className="h-screen w-screen bg-[#0c1015] text-white flex flex-col overflow-hidden">
-      {/* Header */}
-      <header className="flex items-center justify-between px-4 h-14 border-b border-white/5 bg-[#0a0d12]">
+    <div className="h-[100dvh] w-screen bg-[#0c1015] text-white flex flex-col overflow-hidden">
+      {/* ===================== HEADER ===================== */}
+      {/* Desktop / tablet header */}
+      <header className="hidden md:flex items-center justify-between px-4 h-14 border-b border-white/5 bg-[#0a0d12]">
         <div className="flex items-center gap-6">
           <QuotexLogo />
-          <div className="hidden md:flex items-center gap-1 bg-gradient-to-r from-[#00b97a]/20 to-transparent border border-[#00b97a]/20 rounded-full px-3 py-1.5 text-xs">
+          <div className="hidden lg:flex items-center gap-1 bg-gradient-to-r from-[#00b97a]/20 to-transparent border border-[#00b97a]/20 rounded-full px-3 py-1.5 text-xs">
             <span className="text-[#00b97a] font-bold">🚀 Get a 50% bonus on your deposit!</span>
             <span className="ml-2 px-1.5 py-0.5 bg-[#00b97a] text-white rounded text-[10px] font-bold">50%</span>
           </div>
@@ -211,10 +328,35 @@ export default function TradeTerminal() {
         </div>
       </header>
 
-      {/* Body */}
+      {/* Mobile header — compact Quotex-style */}
+      <header className="md:hidden flex items-center justify-between px-3 h-12 border-b border-white/5 bg-[#0a0d12] shrink-0">
+        <button onClick={() => setMobileMenuOpen(true)} className="w-9 h-9 rounded-md hover:bg-white/5 flex items-center justify-center">
+          <Menu className="w-5 h-5" />
+        </button>
+        <div className="flex-1 flex justify-center">
+          <AccountSwitcher
+            user={user}
+            onUserUpdate={(u) => { setUser(u); setStoredUser(u); }}
+            onOpenDeposit={() => setDepositOpen(true)}
+            onOpenWithdrawal={() => setWithdrawOpen(true)}
+            compact
+          />
+        </div>
+        <div className="flex items-center gap-1">
+          <button onClick={() => setDepositOpen(true)} className="h-8 px-3 bg-[#00b97a] hover:bg-[#00a86d] text-white text-xs font-bold rounded-md flex items-center">
+            <Plus className="w-3.5 h-3.5 mr-0.5" /> Deposit
+          </button>
+          <button className="w-8 h-8 rounded-md hover:bg-white/5 flex items-center justify-center relative">
+            <Bell className="w-4 h-4 text-white/60" />
+            <span className="absolute top-0 right-0 w-3.5 h-3.5 rounded-full bg-[#ff5555] text-[8px] font-bold flex items-center justify-center">3</span>
+          </button>
+        </div>
+      </header>
+
+      {/* ===================== BODY ===================== */}
       <div className="flex flex-1 overflow-hidden">
-        {/* Left rail */}
-        <aside className="w-16 border-r border-white/5 bg-[#0a0d12] flex flex-col items-center py-3 gap-2">
+        {/* Desktop left rail */}
+        <aside className="hidden md:flex w-16 border-r border-white/5 bg-[#0a0d12] flex-col items-center py-3 gap-2">
           <RailBtn icon={BarChart3} label="Trade" active />
           <RailBtn icon={Activity} label="Indicators" onClick={() => setIndicatorsOpen(true)} />
           <RailBtn icon={Clock} label="History" onClick={() => setHistoryOpen(true)} />
@@ -222,11 +364,29 @@ export default function TradeTerminal() {
         </aside>
 
         {/* Chart area */}
-        <main className="flex-1 flex flex-col relative bg-[#0c1015]">
-          <div className="absolute top-3 left-3 z-20 flex items-center gap-2">
+        <main className="flex-1 flex flex-col relative bg-[#0c1015] min-w-0">
+          {/* Top floating chart controls */}
+          <div className="absolute top-2 md:top-3 left-2 md:left-3 z-20 flex items-center gap-1.5 md:gap-2 flex-wrap max-w-[calc(100%-0.75rem)]">
+            {/* Asset selector — dropdown on desktop, opens a bottom sheet on mobile */}
+            <div className="md:hidden">
+              <button onClick={() => setMobileAssetsOpen(true)} className="bg-[#11161e] border border-white/10 rounded-lg px-2.5 py-1.5 flex items-center gap-2 hover:bg-[#161c26]">
+                <div className="text-left">
+                  <div className="flex items-center gap-1.5">
+                    <div className="text-xs font-bold">{currentAsset?.display || asset}</div>
+                    {currentAsset?.kind === 'live' ? (
+                      <span className="px-1 py-0.5 bg-[#ff5555]/20 text-[#ff5555] text-[8px] font-bold rounded uppercase animate-pulse">LIVE</span>
+                    ) : (
+                      <span className="px-1 py-0.5 bg-[#00b97a]/15 text-[#00b97a] text-[8px] font-bold rounded uppercase">OTC</span>
+                    )}
+                  </div>
+                  <div className="text-[9px] text-[#f0b90b] font-bold leading-none mt-0.5">{Math.round(payoutPct * 100)}% payout</div>
+                </div>
+                <ChevronDown className="w-3.5 h-3.5 text-white/40" />
+              </button>
+            </div>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <button className="bg-[#11161e] border border-white/10 rounded-lg px-3 py-2 flex items-center gap-3 hover:bg-[#161c26] min-w-[170px]">
+                <button className="hidden md:flex bg-[#11161e] border border-white/10 rounded-lg px-3 py-2 items-center gap-3 hover:bg-[#161c26] min-w-[170px]">
                   <div className="text-left flex-1">
                     <div className="flex items-center gap-2">
                       <div className="text-sm font-bold">{currentAsset?.display || asset}</div>
@@ -242,46 +402,20 @@ export default function TradeTerminal() {
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent className="bg-[#11161e] border-white/10 w-[360px] p-0" align="start">
-                <div className="flex border-b border-white/5">
-                  <button onClick={() => setAssetTab('otc')} className={`flex-1 px-4 py-2.5 text-xs font-bold uppercase ${assetTab === 'otc' ? 'text-[#00b97a] border-b-2 border-[#00b97a]' : 'text-white/40'}`}>
-                    <Zap className="w-3 h-3 inline mr-1" /> OTC
-                  </button>
-                  <button onClick={() => setAssetTab('live')} className={`flex-1 px-4 py-2.5 text-xs font-bold uppercase ${assetTab === 'live' ? 'text-[#ff5555] border-b-2 border-[#ff5555]' : 'text-white/40'}`}>
-                    <Globe className="w-3 h-3 inline mr-1" /> LIVE MARKET
-                  </button>
-                </div>
-                <div className="p-2 border-b border-white/5">
-                  <div className="flex items-center gap-2 bg-[#0c1015] border border-white/5 rounded px-2 py-1.5">
-                    <Search className="w-3.5 h-3.5 text-white/30" />
-                    <input autoFocus placeholder="Search asset..." value={search} onChange={e => setSearch(e.target.value)} className="bg-transparent flex-1 text-xs outline-none text-white/80" />
-                  </div>
-                </div>
-                <div className="max-h-[360px] overflow-y-auto scrollbar-thin">
-                  {(assetTab === 'otc' ? filteredOTC : filteredLive).map(a => (
-                    <DropdownMenuItem key={a.symbol} onClick={() => { setAsset(a.symbol); setSearch(''); }} className="flex justify-between cursor-pointer">
-                      <div>
-                        <div className="text-sm font-semibold">{a.display}</div>
-                        <div className="text-[10px] text-white/40">{a.name}</div>
-                      </div>
-                      <div className="text-right">
-                        <div className="text-xs font-mono">{a.price ? Number(a.price).toFixed(a.decimals) : '...'}</div>
-                        <div className="text-[10px] text-[#f0b90b] font-bold">{Math.round(a.payout * 100)}%</div>
-                      </div>
-                    </DropdownMenuItem>
-                  ))}
-                </div>
+                <AssetList onPick={pickAsset} />
               </DropdownMenuContent>
             </DropdownMenu>
 
-            <div className="flex items-center gap-1 bg-[#11161e] border border-white/10 rounded-lg p-1">
+            <div className="flex items-center gap-0.5 bg-[#11161e] border border-white/10 rounded-lg p-0.5 md:p-1">
               {INTERVALS.map(it => (
-                <button key={it.v} onClick={() => setInterval_(it.v)} className={`px-3 py-1 text-xs rounded font-semibold ${interval === it.v ? 'bg-[#00b97a] text-white' : 'text-white/50 hover:text-white'}`}>
+                <button key={it.v} onClick={() => setInterval_(it.v)} className={`px-2 md:px-3 py-1 text-[10px] md:text-xs rounded font-semibold ${interval === it.v ? 'bg-[#00b97a] text-white' : 'text-white/50 hover:text-white'}`}>
                   {it.l}
                 </button>
               ))}
             </div>
-            <div className="bg-[#11161e] border border-white/10 rounded-lg px-3 py-2 text-xs text-white/60">
-              {currentAsset?.kind === 'live' ? 'Live ' : ''}price: <span className="font-mono text-white font-bold">{fmtPrice(livePrice, decimals)}</span>
+            <div className="hidden sm:block bg-[#11161e] border border-white/10 rounded-lg px-2.5 md:px-3 py-1.5 md:py-2 text-[10px] md:text-xs text-white/60">
+              <span className="hidden md:inline">{currentAsset?.kind === 'live' ? 'Live ' : ''}price: </span>
+              <span className="font-mono text-white font-bold">{fmtPrice(livePrice, decimals)}</span>
             </div>
           </div>
 
@@ -301,93 +435,85 @@ export default function TradeTerminal() {
               onShapeRemove={onShapeRemove}
             />
 
-            {/* Drawing toolbar (bottom-left of chart) */}
-            <div className="absolute bottom-10 left-3 z-20 bg-[#11161e] border border-white/10 rounded-lg p-1 flex flex-col gap-1 shadow-xl">
-              <ToolBtn icon={MousePointer} title="Cursor" active={tool === 'cursor'} onClick={() => setTool('cursor')} />
-              <ToolBtn icon={Slash} title="Trendline" active={tool === 'trendline'} onClick={() => setTool('trendline')} />
-              <ToolBtn icon={Square} title="Rectangle" active={tool === 'rectangle'} onClick={() => setTool('rectangle')} />
-              <ToolBtn icon={Eraser} title="Eraser (click on shape)" active={tool === 'eraser'} onClick={() => setTool('eraser')} />
-              <div className="h-px bg-white/5 my-0.5" />
-              <ToolBtn icon={Trash2} title="Clear all" onClick={clearShapes} />
+            {/* Collapsible Drawing toolbar (bottom-left of chart) */}
+            <div className="absolute left-2 md:left-3 z-20 flex flex-col items-start gap-1"
+                 style={{ bottom: 'calc(env(safe-area-inset-bottom, 0px) + 0.75rem)' }}>
+              {/* Expanded tools */}
+              <AnimatePresence>
+                {toolsOpen && (
+                  <motion.div
+                    initial={{ opacity: 0, x: -8, height: 0 }}
+                    animate={{ opacity: 1, x: 0, height: 'auto' }}
+                    exit={{ opacity: 0, x: -8, height: 0 }}
+                    transition={{ duration: 0.18 }}
+                    className="bg-[#11161e] border border-white/10 rounded-lg p-1 flex flex-col gap-1 shadow-xl overflow-hidden"
+                  >
+                    <ToolBtn icon={MousePointer} title="Cursor" active={tool === 'cursor'} onClick={() => setTool('cursor')} />
+                    <ToolBtn icon={Slash} title="Trendline" active={tool === 'trendline'} onClick={() => setTool('trendline')} />
+                    <ToolBtn icon={Square} title="Rectangle" active={tool === 'rectangle'} onClick={() => setTool('rectangle')} />
+                    <ToolBtn icon={Eraser} title="Eraser (click shape)" active={tool === 'eraser'} onClick={() => setTool('eraser')} />
+                    <div className="h-px bg-white/5 my-0.5" />
+                    <ToolBtn icon={Trash2} title="Clear all drawings" onClick={clearShapes} />
+                  </motion.div>
+                )}
+              </AnimatePresence>
+              {/* Toggle button */}
+              <button
+                onClick={() => setToolsOpen(v => !v)}
+                title={toolsOpen ? 'Hide drawing tools' : 'Show drawing tools'}
+                className={`w-9 h-9 rounded-lg flex items-center justify-center shadow-xl border ${
+                  toolsOpen ? 'bg-[#1a8eff] border-[#1a8eff] text-white' : 'bg-[#11161e] border-white/10 text-white/70 hover:text-white hover:bg-[#161c26]'
+                }`}
+              >
+                <Pencil className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Mobile: Floating Up/Down quick-action — bottom-right, always visible */}
+            <div className="md:hidden absolute right-2 z-20 flex flex-col gap-2"
+                 style={{ bottom: 'calc(env(safe-area-inset-bottom, 0px) + 4.25rem)' }}>
+              <button onClick={() => placeTrade('up')} className="w-14 h-14 rounded-full bg-[#00b97a] hover:bg-[#00a86d] shadow-[0_6px_20px_rgba(0,185,122,0.45)] flex items-center justify-center active:scale-95 transition">
+                <TrendingUp className="w-6 h-6 text-white" />
+              </button>
+              <button onClick={() => placeTrade('down')} className="w-14 h-14 rounded-full bg-[#ff5555] hover:bg-[#ee4444] shadow-[0_6px_20px_rgba(255,85,85,0.45)] flex items-center justify-center active:scale-95 transition">
+                <TrendingDown className="w-6 h-6 text-white" />
+              </button>
+            </div>
+
+            {/* Mobile: Active trade compact overlay (top-right under header controls) */}
+            {activeTrades.length > 0 && (
+              <div className="md:hidden absolute top-14 right-2 z-10 bg-[#11161e]/90 backdrop-blur border border-white/10 rounded-lg p-2 min-w-[128px]">
+                <MobileActiveTrade trade={activeTrades[0]} live={livePrice} pct={payoutPct} />
+              </div>
+            )}
+          </div>
+
+          {/* Mobile bottom action bar — fixed Quotex-style trade controls */}
+          <div className="md:hidden border-t border-white/5 bg-[#0a0d12] shrink-0"
+               style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
+            <div className="grid grid-cols-3 gap-2 px-2 py-2">
+              <button onClick={() => setMobilePanelOpen(true)} className="bg-[#11161e] rounded-lg border border-white/5 px-2 py-1.5 text-left active:bg-white/5">
+                <div className="text-[9px] uppercase text-white/40 leading-none mb-0.5">Time</div>
+                <div className="text-sm font-mono font-bold leading-tight">
+                  {Math.floor(duration / 60).toString().padStart(2, '0')}:{(duration % 60).toString().padStart(2, '0')}
+                </div>
+              </button>
+              <button onClick={() => setMobilePanelOpen(true)} className="bg-[#11161e] rounded-lg border border-white/5 px-2 py-1.5 text-left active:bg-white/5">
+                <div className="text-[9px] uppercase text-white/40 leading-none mb-0.5">Amount</div>
+                <div className="text-sm font-bold leading-tight">${amount}</div>
+              </button>
+              <button onClick={() => setMobilePanelOpen(true)} className="bg-gradient-to-br from-[#00b97a]/20 to-[#f0b90b]/10 rounded-lg border border-[#00b97a]/20 px-2 py-1.5 text-left active:opacity-80">
+                <div className="text-[9px] uppercase text-white/40 leading-none mb-0.5">Payout</div>
+                <div className="text-sm font-bold text-[#00b97a] leading-tight">${payoutAmount.toFixed(2)}</div>
+              </button>
             </div>
           </div>
         </main>
 
-        {/* Right panel */}
-        <aside className="w-80 border-l border-white/5 bg-[#0a0d12] flex flex-col">
-          <div className="p-4 border-b border-white/5">
-            <div className="flex items-center justify-between mb-3">
-              <div>
-                <div className="text-xs text-white/40 flex items-center gap-1">
-                  Asset
-                  {currentAsset?.kind === 'live' ? (
-                    <span className="px-1 py-0.5 bg-[#ff5555]/20 text-[#ff5555] text-[8px] font-bold rounded animate-pulse">LIVE</span>
-                  ) : (
-                    <span className="px-1 py-0.5 bg-[#00b97a]/15 text-[#00b97a] text-[8px] font-bold rounded">OTC</span>
-                  )}
-                </div>
-                <div className="text-lg font-bold">{currentAsset?.display || asset}</div>
-              </div>
-              <div className="text-[#f0b90b] font-bold text-lg">{Math.round(payoutPct * 100)}%</div>
-            </div>
+        {/* Desktop right panel */}
+        <aside className="hidden md:flex w-80 border-l border-white/5 bg-[#0a0d12] flex-col">
+          <TradeForm />
 
-            <div className="bg-[#11161e] rounded-lg p-3 border border-white/5 mb-3">
-              <div className="text-[10px] uppercase text-white/40 mb-1.5">Time</div>
-              <div className="flex items-center justify-between">
-                <button onClick={() => { const i = DURATIONS.findIndex(d => d.v === duration); if (i > 0) setDuration(DURATIONS[i - 1].v); }} className="w-7 h-7 rounded-md bg-white/5 hover:bg-white/10 flex items-center justify-center">
-                  <Minus className="w-4 h-4" />
-                </button>
-                <div className="font-mono text-lg font-bold">
-                  {Math.floor(duration / 60).toString().padStart(2, '0')}:{(duration % 60).toString().padStart(2, '0')}
-                </div>
-                <button onClick={() => { const i = DURATIONS.findIndex(d => d.v === duration); if (i < DURATIONS.length - 1) setDuration(DURATIONS[i + 1].v); }} className="w-7 h-7 rounded-md bg-white/5 hover:bg-white/10 flex items-center justify-center">
-                  <Plus className="w-4 h-4" />
-                </button>
-              </div>
-              <div className="flex gap-1 mt-2">
-                {DURATIONS.map(d => (
-                  <button key={d.v} onClick={() => setDuration(d.v)} className={`flex-1 text-[10px] py-1 rounded ${duration === d.v ? 'bg-[#00b97a] text-white' : 'bg-white/5 text-white/50 hover:text-white'}`}>
-                    {d.l}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="bg-[#11161e] rounded-lg p-3 border border-white/5 mb-3">
-              <div className="text-[10px] uppercase text-white/40 mb-1.5">Investment</div>
-              <div className="flex items-center gap-2">
-                <button onClick={() => setAmount(a => Math.max(1, a - 1))} className="w-7 h-7 rounded-md bg-white/5 hover:bg-white/10 flex items-center justify-center">
-                  <Minus className="w-4 h-4" />
-                </button>
-                <Input type="number" value={amount} onChange={e => setAmount(Math.max(1, Number(e.target.value)))} className="bg-transparent border-none text-center font-bold text-lg flex-1" />
-                <button onClick={() => setAmount(a => a + 1)} className="w-7 h-7 rounded-md bg-white/5 hover:bg-white/10 flex items-center justify-center">
-                  <Plus className="w-4 h-4" />
-                </button>
-              </div>
-              <div className="flex gap-1 mt-2">
-                {[1, 10, 50, 100, 500].map(v => (
-                  <button key={v} onClick={() => setAmount(v)} className="flex-1 text-[10px] py-1 rounded bg-white/5 hover:bg-white/10 text-white/60">${v}</button>
-                ))}
-              </div>
-            </div>
-
-            <div className="flex justify-between text-sm mb-3 px-1">
-              <span className="text-white/50">Payout</span>
-              <span className="font-bold text-[#00b97a]">${payoutAmount.toFixed(2)}</span>
-            </div>
-
-            {/* SIDE-BY-SIDE Up / Down — saves vertical space for active trade panel below */}
-            <div className="grid grid-cols-2 gap-2">
-              <Button onClick={() => placeTrade('up')} className="h-12 bg-[#00b97a] hover:bg-[#00a86d] font-bold text-base">
-                Up <TrendingUp className="w-4 h-4 ml-1" />
-              </Button>
-              <Button onClick={() => placeTrade('down')} className="h-12 bg-[#ff5555] hover:bg-[#ee4444] font-bold text-base">
-                Down <TrendingDown className="w-4 h-4 ml-1" />
-              </Button>
-            </div>
-          </div>
-
-          {/* Active trade live P/L card (visible when at least one open trade exists) */}
           {activeTrades.length > 0 && (
             <div className="border-b border-white/5 px-4 py-3">
               <ActiveTradeCard trade={activeTrades[0]} live={livePrice} pct={payoutPct} />
@@ -415,7 +541,67 @@ export default function TradeTerminal() {
         </aside>
       </div>
 
-      {/* Outcome popup */}
+      {/* ===================== Mobile bottom-sheet: Trade form ===================== */}
+      <Sheet open={mobilePanelOpen} onOpenChange={setMobilePanelOpen}>
+        <SheetContent side="bottom" className="bg-[#0a0d12] border-white/10 text-white p-0 max-h-[92vh] overflow-y-auto rounded-t-2xl">
+          <SheetTitle className="sr-only">Trade</SheetTitle>
+          <div className="p-4">
+            <div className="w-10 h-1 bg-white/20 rounded-full mx-auto mb-4" />
+            <div className="flex items-center justify-between mb-3">
+              <div>
+                <div className="text-xs text-white/40 flex items-center gap-1">
+                  Asset
+                  {currentAsset?.kind === 'live' ? (
+                    <span className="px-1 py-0.5 bg-[#ff5555]/20 text-[#ff5555] text-[8px] font-bold rounded animate-pulse">LIVE</span>
+                  ) : (
+                    <span className="px-1 py-0.5 bg-[#00b97a]/15 text-[#00b97a] text-[8px] font-bold rounded">OTC</span>
+                  )}
+                </div>
+                <div className="text-lg font-bold">{currentAsset?.display || asset}</div>
+              </div>
+              <div className="text-[#f0b90b] font-bold text-lg">{Math.round(payoutPct * 100)}%</div>
+            </div>
+            <TradeForm compact />
+          </div>
+        </SheetContent>
+      </Sheet>
+
+      {/* ===================== Mobile bottom-sheet: Asset selector ===================== */}
+      <Sheet open={mobileAssetsOpen} onOpenChange={setMobileAssetsOpen}>
+        <SheetContent side="bottom" className="bg-[#0a0d12] border-white/10 text-white p-0 max-h-[90vh] rounded-t-2xl">
+          <SheetTitle className="sr-only">Choose asset</SheetTitle>
+          <div className="w-10 h-1 bg-white/20 rounded-full mx-auto my-3" />
+          <AssetList onPick={pickAsset} />
+        </SheetContent>
+      </Sheet>
+
+      {/* ===================== Mobile menu drawer ===================== */}
+      <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
+        <SheetContent side="left" className="bg-[#0a0d12] border-white/5 text-white w-72 p-0">
+          <SheetTitle className="sr-only">Menu</SheetTitle>
+          <div className="p-4 border-b border-white/5">
+            <QuotexLogo />
+            <div className="mt-3 text-xs text-white/50">{user?.email}</div>
+          </div>
+          <div className="p-2">
+            {[
+              { icon: BarChart3, label: 'Trade', active: true, onClick: () => setMobileMenuOpen(false) },
+              { icon: Activity, label: 'Indicators', onClick: () => { setMobileMenuOpen(false); setIndicatorsOpen(true); } },
+              { icon: HistoryIcon, label: 'Trade history', onClick: () => { setMobileMenuOpen(false); setHistoryOpen(true); } },
+              { icon: Settings, label: 'Settings', onClick: () => { setMobileMenuOpen(false); setSettingsOpen(true); } },
+              { icon: Wallet, label: 'Deposit', onClick: () => { setMobileMenuOpen(false); setDepositOpen(true); } },
+              { icon: ArrowDownToLine, label: 'Withdrawal', onClick: () => { setMobileMenuOpen(false); setWithdrawOpen(true); } },
+            ].map((it, i) => (
+              <button key={i} onClick={it.onClick} className={`w-full flex items-center gap-3 px-3 py-3 rounded-lg text-sm ${it.active ? 'bg-[#00b97a]/15 text-[#00b97a]' : 'text-white/70 hover:bg-white/5'}`}>
+                <it.icon className="w-4 h-4" />
+                {it.label}
+              </button>
+            ))}
+          </div>
+        </SheetContent>
+      </Sheet>
+
+      {/* ===================== Outcome popup ===================== */}
       <Dialog open={!!outcomePopup} onOpenChange={(o) => !o && setOutcomePopup(null)}>
         <DialogContent className="bg-[#11161e] border-white/10 max-w-sm">
           <DialogTitle className="sr-only">Trade Result</DialogTitle>
@@ -447,7 +633,7 @@ export default function TradeTerminal() {
 
       {/* History side panel */}
       <Sheet open={historyOpen} onOpenChange={setHistoryOpen}>
-        <SheetContent side="left" className="bg-[#0a0d12] border-white/5 text-white w-[420px]">
+        <SheetContent side="left" className="bg-[#0a0d12] border-white/5 text-white w-[90vw] max-w-[420px]">
           <SheetTitle className="text-white">Trade History</SheetTitle>
           <div className="mt-4 space-y-2 overflow-y-auto max-h-[calc(100vh-100px)] scrollbar-thin pr-2">
             {history.length === 0 ? (
@@ -475,7 +661,7 @@ export default function TradeTerminal() {
 
       {/* Indicators side panel */}
       <Sheet open={indicatorsOpen} onOpenChange={setIndicatorsOpen}>
-        <SheetContent side="left" className="bg-[#0a0d12] border-white/5 text-white w-[360px]">
+        <SheetContent side="left" className="bg-[#0a0d12] border-white/5 text-white w-[90vw] max-w-[360px]">
           <SheetTitle className="text-white">Technical Indicators</SheetTitle>
           <p className="text-xs text-white/50 mt-1 mb-4">Toggle indicators to overlay on the chart.</p>
           <div className="space-y-3">
@@ -493,13 +679,13 @@ export default function TradeTerminal() {
               </div>
             ))}
           </div>
-          <div className="mt-4 text-xs text-white/30 italic">Note: indicator visual overlays will render on the chart in the next update — toggle is wired and persisted per session.</div>
+          <div className="mt-4 text-xs text-white/30 italic">Note: indicator visual overlays will render on the chart in a future update.</div>
         </SheetContent>
       </Sheet>
 
       {/* Settings panel */}
       <Sheet open={settingsOpen} onOpenChange={setSettingsOpen}>
-        <SheetContent side="left" className="bg-[#0a0d12] border-white/5 text-white w-[360px]">
+        <SheetContent side="left" className="bg-[#0a0d12] border-white/5 text-white w-[90vw] max-w-[360px]">
           <SheetTitle className="text-white">Settings</SheetTitle>
           <div className="mt-4 space-y-3">
             <div className="bg-[#11161e] border border-white/5 rounded-lg p-3">
@@ -576,6 +762,23 @@ function ActiveTradeCard({ trade: t, live, pct }) {
       <div className={`flex items-center justify-between rounded-md px-2 py-1.5 ${winning ? 'bg-[#00b97a]/15' : 'bg-[#ff5555]/15'}`}>
         <span className={`text-xs ${winning ? 'text-[#00b97a]' : 'text-[#ff5555]'}`}>P/L</span>
         <span className={`font-extrabold ${winning ? 'text-[#00b97a]' : 'text-[#ff5555]'}`}>{winning ? '+' : ''}${pnl.toFixed(2)}</span>
+      </div>
+    </div>
+  );
+}
+
+function MobileActiveTrade({ trade: t, live, pct }) {
+  const winning = (t.direction === 'up' && (live || 0) > t.entryPrice) || (t.direction === 'down' && (live || 0) < t.entryPrice);
+  const pnl = winning ? +(t.amount * pct).toFixed(2) : -t.amount;
+  const remaining = Math.max(0, Math.ceil((new Date(t.expiresAt).getTime() - Date.now()) / 1000));
+  return (
+    <div>
+      <div className="flex items-center justify-between text-[9px] uppercase text-white/40 mb-1">
+        <span>{t.direction === 'up' ? '▲' : '▼'} {t.asset}</span>
+        <span className="text-[#f0b90b] font-bold">{remaining}s</span>
+      </div>
+      <div className={`font-bold text-sm ${winning ? 'text-[#00b97a]' : 'text-[#ff5555]'}`}>
+        {winning ? '+' : ''}${pnl.toFixed(2)}
       </div>
     </div>
   );

@@ -152,22 +152,33 @@ export default function OTCChart({
     ctx.beginPath(); ctx.moveTo(chartW, 0); ctx.lineTo(chartW, h); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(0, chartH); ctx.lineTo(w, chartH); ctx.stroke();
 
-    // Support / resistance
+    // Support / resistance — bold, prominent
     if (s.support && s.support > lo && s.support < hi) {
       const y = priceToY(s.support);
-      ctx.strokeStyle = 'rgba(0,185,122,0.35)'; ctx.setLineDash([6, 5]);
+      ctx.strokeStyle = 'rgba(0,185,122,0.85)'; ctx.lineWidth = 2; ctx.setLineDash([8, 5]);
       ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(chartW, y); ctx.stroke();
-      ctx.setLineDash([]); ctx.fillStyle = 'rgba(0,185,122,0.7)';
-      ctx.font = '9px Inter'; ctx.textBaseline = 'bottom';
-      ctx.fillText('S ' + fmt(s.support), 6, y - 2);
+      ctx.setLineDash([]); ctx.lineWidth = 1;
+      // Pill label
+      ctx.font = 'bold 10px Inter';
+      const lbl = 'SUPPORT  ' + fmt(s.support);
+      const lw = ctx.measureText(lbl).width + 14;
+      ctx.fillStyle = '#00b97a';
+      roundRect(ctx, 4, y - 9, lw, 18, 3); ctx.fill();
+      ctx.fillStyle = 'white'; ctx.textBaseline = 'middle';
+      ctx.fillText(lbl, 11, y);
     }
     if (s.resistance && s.resistance > lo && s.resistance < hi) {
       const y = priceToY(s.resistance);
-      ctx.strokeStyle = 'rgba(255,85,85,0.35)'; ctx.setLineDash([6, 5]);
+      ctx.strokeStyle = 'rgba(255,85,85,0.85)'; ctx.lineWidth = 2; ctx.setLineDash([8, 5]);
       ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(chartW, y); ctx.stroke();
-      ctx.setLineDash([]); ctx.fillStyle = 'rgba(255,85,85,0.7)';
-      ctx.font = '9px Inter'; ctx.textBaseline = 'top';
-      ctx.fillText('R ' + fmt(s.resistance), 6, y + 2);
+      ctx.setLineDash([]); ctx.lineWidth = 1;
+      ctx.font = 'bold 10px Inter';
+      const lbl = 'RESISTANCE  ' + fmt(s.resistance);
+      const lw = ctx.measureText(lbl).width + 14;
+      ctx.fillStyle = '#ff5555';
+      roundRect(ctx, 4, y - 9, lw, 18, 3); ctx.fill();
+      ctx.fillStyle = 'white'; ctx.textBaseline = 'middle';
+      ctx.fillText(lbl, 11, y);
     }
 
     // Candles
@@ -204,28 +215,44 @@ export default function OTCChart({
       ctx.fillText(fmt(s.livePrice), chartW + 6, y);
     }
 
-    // Active trade overlays
+    // Active trade overlays — prominent vertical/horizontal markers
     for (const t of s.activeTrades || []) {
       const entrySec = Math.floor(new Date(t.openedAt).getTime() / 1000);
       const expSec = Math.floor(new Date(t.expiresAt).getTime() / 1000);
       const xEntry = timeToX(entrySec), xExp = timeToX(expSec);
       const yEntry = priceToY(t.entryPrice);
-      ctx.strokeStyle = 'rgba(255,255,255,0.7)'; ctx.setLineDash([4, 4]);
+      // Entry horizontal price line — thick white dashed
+      ctx.strokeStyle = 'rgba(255,255,255,0.95)'; ctx.lineWidth = 1.5; ctx.setLineDash([6, 4]);
       ctx.beginPath(); ctx.moveTo(0, yEntry); ctx.lineTo(chartW, yEntry); ctx.stroke();
+      // Entry vertical line — bold
       if (xEntry > 0 && xEntry < chartW) {
-        ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+        ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 2;
         ctx.beginPath(); ctx.moveTo(xEntry, 0); ctx.lineTo(xEntry, chartH); ctx.stroke();
       }
+      // Expiry vertical line — bright yellow, bold solid
       if (xExp > 0 && xExp < chartW) {
-        ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+        ctx.strokeStyle = '#f0b90b'; ctx.lineWidth = 2; ctx.setLineDash([]);
         ctx.beginPath(); ctx.moveTo(xExp, 0); ctx.lineTo(xExp, chartH); ctx.stroke();
       }
-      ctx.setLineDash([]);
-      ctx.font = '9px Inter'; ctx.fillStyle = 'rgba(255,255,255,0.55)'; ctx.textBaseline = 'top';
-      if (xEntry > 4 && xEntry < chartW - 4) ctx.fillText('Beginning of trade', xEntry + 4, 4);
-      if (xExp > 4 && xExp < chartW - 4) ctx.fillText('End of trade', xExp + 4, 4);
+      ctx.setLineDash([]); ctx.lineWidth = 1;
+      // Section labels with backdrop pills
+      ctx.font = 'bold 9px Inter';
+      ctx.textBaseline = 'middle';
+      if (xEntry > 4 && xEntry < chartW - 4) {
+        const txt = 'BEGIN';
+        ctx.fillStyle = 'rgba(255,255,255,0.85)';
+        roundRect(ctx, xEntry + 4, 6, ctx.measureText(txt).width + 10, 16, 3); ctx.fill();
+        ctx.fillStyle = '#0c1015'; ctx.fillText(txt, xEntry + 9, 14);
+      }
+      if (xExp > 4 && xExp < chartW - 4) {
+        const txt = 'END';
+        ctx.fillStyle = '#f0b90b';
+        roundRect(ctx, xExp + 4, 6, ctx.measureText(txt).width + 10, 16, 3); ctx.fill();
+        ctx.fillStyle = '#0c1015'; ctx.fillText(txt, xExp + 9, 14);
+      }
+      // Entry price right-axis tag
       ctx.fillStyle = 'white'; ctx.fillRect(chartW + 1, yEntry - 8, PRICE_AXIS_W - 2, 16);
-      ctx.fillStyle = '#0c1015'; ctx.font = 'bold 9px Inter'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#0c1015'; ctx.font = 'bold 9px Inter';
       ctx.fillText(fmt(t.entryPrice), chartW + 6, yEntry);
 
       const live = s.livePrice ?? t.entryPrice;
@@ -250,7 +277,7 @@ export default function OTCChart({
         const cdW = ctx.measureText(cdTxt).width + 14;
         const cdY = Math.max(40, Math.min(chartH - 30, yEntry + 24));
         const cdX = Math.max(2, xExp - cdW / 2);
-        ctx.fillStyle = '#11161e'; ctx.strokeStyle = 'rgba(240,185,11,0.5)';
+        ctx.fillStyle = '#11161e'; ctx.strokeStyle = '#f0b90b'; ctx.lineWidth = 1;
         roundRect(ctx, cdX, cdY, cdW, 18, 4); ctx.fill(); ctx.stroke();
         ctx.fillStyle = '#f0b90b'; ctx.textBaseline = 'middle';
         ctx.fillText(cdTxt, cdX + 7, cdY + 9);

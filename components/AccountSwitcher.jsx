@@ -9,7 +9,7 @@ import { ChevronDown, Wallet, RefreshCw, Send, ArrowDownToLine, Receipt, Activit
 import { api, setStoredUser, setToken } from '@/lib/api';
 import { toast } from 'sonner';
 
-export default function AccountSwitcher({ user, onUserUpdate, onOpenDeposit, onOpenWithdrawal }) {
+export default function AccountSwitcher({ user, onUserUpdate, onOpenDeposit, onOpenWithdrawal, compact = false }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
 
@@ -40,21 +40,21 @@ export default function AccountSwitcher({ user, onUserUpdate, onOpenDeposit, onO
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <button className="flex items-center gap-3 bg-[#11161e] hover:bg-[#161c26] border border-white/5 rounded-lg px-3 py-1.5">
-          <div className={`w-7 h-7 rounded-full ${isLive ? 'bg-[#00b97a]/20' : 'bg-white/5'} flex items-center justify-center`}>
-            <Send className={`w-3.5 h-3.5 ${isLive ? 'text-[#00b97a]' : 'text-white/60'}`} />
+        <button className={`flex items-center ${compact ? 'gap-1.5 px-2 py-1' : 'gap-3 px-3 py-1.5'} bg-[#11161e] hover:bg-[#161c26] border border-white/5 rounded-lg`}>
+          <div className={`${compact ? 'w-5 h-5' : 'w-7 h-7'} rounded-full ${isLive ? 'bg-[#00b97a]/20' : 'bg-white/5'} flex items-center justify-center`}>
+            <Send className={`${compact ? 'w-2.5 h-2.5' : 'w-3.5 h-3.5'} ${isLive ? 'text-[#00b97a]' : 'text-white/60'}`} />
           </div>
           <div className="text-left">
-            <div className="text-[10px] text-[#00b97a] uppercase font-bold tracking-wider">{user.activeAccount} ACCOUNT</div>
-            <div className="text-sm font-bold">${Number(balance || 0).toFixed(2)}</div>
+            <div className={`${compact ? 'text-[8px]' : 'text-[10px]'} text-[#00b97a] uppercase font-bold tracking-wider leading-none`}>{user.activeAccount} ACCT</div>
+            <div className={`${compact ? 'text-xs' : 'text-sm'} font-bold leading-tight`}>${Number(balance || 0).toFixed(2)}</div>
           </div>
-          <ChevronDown className="w-4 h-4 text-white/40" />
+          <ChevronDown className={`${compact ? 'w-3 h-3' : 'w-4 h-4'} text-white/40`} />
         </button>
       </PopoverTrigger>
-      <PopoverContent className="w-[440px] p-0 bg-[#0a0d12] border-white/10" align="end">
-        <div className="flex">
+      <PopoverContent className="w-[92vw] max-w-[440px] p-0 bg-[#0a0d12] border-white/10" align={compact ? 'center' : 'end'}>
+        <div className="flex flex-col sm:flex-row">
           {/* LEFT: Account picker */}
-          <div className="flex-1 p-4 border-r border-white/5">
+          <div className="flex-1 p-4 border-b sm:border-b-0 sm:border-r border-white/5">
             {/* Profit header */}
             <div className="bg-[#11161e] rounded-lg p-3 mb-3 flex items-center justify-between border border-white/5">
               <div>
@@ -116,7 +116,7 @@ export default function AccountSwitcher({ user, onUserUpdate, onOpenDeposit, onO
           </div>
 
           {/* RIGHT: Action menu */}
-          <div className="w-44 p-3 flex flex-col text-sm">
+          <div className="w-full sm:w-44 p-3 flex flex-col text-sm">
             <NavBtn onClick={() => { setOpen(false); onOpenDeposit?.(); }}><Wallet className="w-4 h-4" /> Deposit</NavBtn>
             <NavBtn onClick={() => { setOpen(false); onOpenWithdrawal?.(); }}><ArrowDownToLine className="w-4 h-4" /> Withdrawal</NavBtn>
             <NavBtn><Receipt className="w-4 h-4" /> Transactions</NavBtn>

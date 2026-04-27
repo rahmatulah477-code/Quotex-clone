@@ -230,10 +230,10 @@ frontend:
           agent: "main"
           comment: "Two-pane layout. Login auto-fills master user creds; quick-login buttons for Master/Admin. Tokens persisted in localStorage."
 
-  - task: "Trading terminal: TradingView Lightweight Charts, live candles, Up/Down, P/L overlays, outcome modal"
+  - task: "Trading terminal: custom canvas chart, live candles, Up/Down, P/L overlays, outcome modal, mobile-first responsive layout"
     implemented: true
     working: true
-    file: "/app/app/trade/page.js"
+    file: "/app/app/trade/page.js, /app/components/OTCChart.jsx, /app/components/AccountSwitcher.jsx"
     stuck_count: 0
     priority: "high"
     needs_retesting: false
@@ -241,6 +241,9 @@ frontend:
         - working: true
           agent: "main"
           comment: "Chart with 5s/15s/60s intervals, live polling 350ms. Asset switcher with 8 OTC assets. Right panel: time picker (5s..5m), investment, payout calc, Up/Down buttons. Floating P/L bubble over chart, dashed entry/expiration lines, expiry countdown. Outcome modal shows +$X / -$X with entry & close prices."
+        - working: true
+          agent: "main"
+          comment: "v2 Mobile-first Quotex-style layout: (1) Desktop (md+) keeps 3-column layout with left rail + chart + right panel. (2) Mobile (<md) gets compact header (hamburger + balance pill + deposit + bell), full-bleed chart, floating circular Up/Down buttons bottom-right, fixed bottom action bar (Time/Amount/Payout) tappable to open bottom sheet with full trade controls, asset selector opens bottom sheet, hamburger drawer contains all side panels (Indicators/History/Settings/Deposit/Withdrawal). Collapsible drawing toolbar (pencil icon toggles tool palette). AccountSwitcher supports compact prop. All S/R and trade vertical/horizontal lines drawn at 2px lineWidth with dashed pattern for visibility. Verified via desktop screenshot + mobile CDP emulation screenshot (Gemini AI vision confirmed mobile layout elements)."
 
   - task: "Admin panel: Force Win/Loss buttons, win-ratio slider, payout multiplier, users + trades tables"
     implemented: true
