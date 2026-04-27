@@ -35,6 +35,7 @@ export default function OTCChart({
   const [hover, setHover] = useState(null);
   const [drawing, setDrawing] = useState(null);
   const [panStart, setPanStart] = useState(null);    // {x, offset} when starting to pan
+  const [pinchStart, setPinchStart] = useState(null); // {distance, count} 2-finger pinch
   // Zoom + pan state. count = visible candles, offset = candles back from latest.
   const [view, setView] = useState({ count: 60, offset: 0 });
   const stateRef = useRef({});
@@ -61,7 +62,16 @@ export default function OTCChart({
     const end = Math.max(v.count, total - v.offset);
     const start = Math.max(0, end - v.count);
     const visible = s.candles.slice(start, end);
-    const totalSlots = v.count + RIGHT_PADDING_CANDLES;
+    const lastCandleTime = visible[visible.length - 1]?.time || 0;
+    // Dynamic right padding: if there are active trades, extend forward slots
+    // so the END marker is always visible on the chart alongside BEGIN.
+    let forwardCandles = RIGHT_PADDING_CANDLES;
+    if (s.activeTrades?.length && v.offset === 0) {
+      const maxExp = Math.max(...s.activeTrades.map(t => Math.floor(new Date(t.expiresAt).getTime() / 1000)));
+      const neededForward = Math.ceil((maxExp - lastCandleTime) / s.intervalSec) + 4;
+      if (neededForward > forwardCandles) forwardCandles = Math.max(forwardCandles, neededForward);
+    }
+    const totalSlots = v.count + forwardCandles;
     const candleSpacing = chartW / totalSlots;
     let lo = Infinity, hi = -Infinity;
     for (const c of visible) { if (c.low < lo) lo = c.low; if (c.high > hi) hi = c.high; }
@@ -73,7 +83,6 @@ export default function OTCChart({
     const pad = (hi - lo) * 0.18;
     lo -= pad; hi += pad;
     const priceRange = hi - lo;
-    const lastCandleTime = visible[visible.length - 1]?.time || 0;
     const lastCandleSlot = visible.length - 1;
     const proj = {
       w, h, chartW, chartH, lo, hi, priceRange,
@@ -418,6 +427,50 @@ export default function OTCChart({
     });
   }
 
+  // ---- Touch / Pinch handlers (mobile chart zoom) ----
+  function touchDist(t) {
+    const dx = t[0].clientX - t[1].clientX;
+    const dy = t[0].clientY - t[1].clientY;
+    return Math.hypot(dx, dy);
+  }
+  function onTouchStart(e) {
+    if (e.touches.length === 2) {
+      // Start 2-finger pinch
+      setPinchStart({ distance: touchDist(e.touches), count: view.count, offset: view.offset });
+      setPanStart(null);
+      setDrawing(null);
+      e.preventDefault();
+    } else if (e.touches.length === 1 && tool === 'cursor') {
+      // Single-finger pan
+      setPanStart({ x: e.touches[0].clientX, offset: view.offset });
+    }
+  }
+  function onTouchMove(e) {
+    if (e.touches.length === 2 && pinchStart) {
+      const d = touchDist(e.touches);
+      const ratio = pinchStart.distance / d; // >1 = fingers got closer -> zoom out
+      let next = Math.round(pinchStart.count * ratio);
+      next = Math.max(15, Math.min(250, next));
+      const maxOffset = Math.max(0, candles.length - next);
+      const offset = Math.min(pinchStart.offset, maxOffset);
+      setView({ count: next, offset });
+      e.preventDefault();
+    } else if (e.touches.length === 1 && panStart) {
+      const proj = projRef.current;
+      if (proj) {
+        const dx = e.touches[0].clientX - panStart.x;
+        const candleDelta = Math.round(dx / proj.candleSpacing);
+        const maxOffset = Math.max(0, candles.length - view.count);
+        setView(v => ({ ...v, offset: Math.max(0, Math.min(maxOffset, panStart.offset + candleDelta)) }));
+      }
+      e.preventDefault();
+    }
+  }
+  function onTouchEnd(e) {
+    if (e.touches.length < 2) setPinchStart(null);
+    if (e.touches.length === 0) setPanStart(null);
+  }
+
   const resetView = () => setView({ count: 60, offset: 0 });
   const isCustomView = view.count !== 60 || view.offset !== 0;
 
@@ -476,8 +529,12 @@ export default function OTCChart({
         onMouseUp={onMouseUp}
         onMouseLeave={onMouseLeave}
         onWheel={onWheel}
+        onTouchStart={onTouchStart}
+        onTouchMove={onTouchMove}
+        onTouchEnd={onTouchEnd}
+        onTouchCancel={onTouchEnd}
         className="absolute inset-0"
-        style={{ cursor }}
+        style={{ cursor, touchAction: 'none' }}
       />
       {/* Zoom indicator + reset button (top-right of chart, left of price axis) */}
       <div className="absolute top-2 right-[80px] flex items-center gap-1 text-[10px] text-white/40 pointer-events-none">

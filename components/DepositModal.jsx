@@ -66,21 +66,21 @@ export default function DepositModal({ open, onClose, onSuccess }) {
 
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) { onClose(); reset(); } }}>
-      <DialogContent className="max-w-3xl bg-[#0a0d12] border-white/10 p-0 overflow-hidden">
+      <DialogContent className="max-w-3xl w-[96vw] sm:w-full bg-[#0a0d12] border-white/10 p-0 overflow-hidden max-h-[92vh] flex flex-col">
         <DialogTitle className="sr-only">Deposit</DialogTitle>
 
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-white/5">
-          <div className="flex items-center gap-2">
+        <div className="flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 border-b border-white/5 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
             {selected && !done && (
-              <button onClick={() => { setSelected(null); setMethodData({}); setAmount(''); }} className="w-8 h-8 rounded-md hover:bg-white/5 flex items-center justify-center">
+              <button onClick={() => { setSelected(null); setMethodData({}); setAmount(''); }} className="w-8 h-8 rounded-md hover:bg-white/5 flex items-center justify-center shrink-0">
                 <ArrowLeft className="w-4 h-4" />
               </button>
             )}
-            <h2 className="text-xl font-bold text-white">Deposit</h2>
-            {selected && !done && <span className="text-white/40 text-sm">· {selected.label}</span>}
+            <h2 className="text-lg sm:text-xl font-bold text-white">Deposit</h2>
+            {selected && !done && <span className="text-white/40 text-xs sm:text-sm truncate">· {selected.label}</span>}
           </div>
-          <button onClick={() => { onClose(); reset(); }} className="w-8 h-8 rounded-md hover:bg-white/5 flex items-center justify-center">
+          <button onClick={() => { onClose(); reset(); }} className="w-8 h-8 rounded-md hover:bg-white/5 flex items-center justify-center shrink-0">
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -98,11 +98,11 @@ export default function DepositModal({ open, onClose, onSuccess }) {
           </div>
         ) : selected ? (
           // ----- Method form -----
-          <div className="p-6">
+          <div className="p-4 sm:p-6 overflow-y-auto">
             <div className="bg-[#11161e] rounded-lg p-4 mb-4 flex items-center gap-3 border border-white/5">
               <MethodIcon m={selected} large />
-              <div className="flex-1">
-                <div className="text-sm font-bold">{selected.label}</div>
+              <div className="flex-1 min-w-0">
+                <div className="text-sm font-bold truncate">{selected.label}</div>
                 <div className="text-xs text-white/50">Min. ${selected.min}.00 · Pending admin approval</div>
               </div>
             </div>
@@ -143,9 +143,9 @@ export default function DepositModal({ open, onClose, onSuccess }) {
           </div>
         ) : (
           // ----- Methods picker -----
-          <div className="flex h-[480px]">
-            {/* Categories */}
-            <div className="w-48 border-r border-white/5 p-3 space-y-2 overflow-y-auto scrollbar-thin">
+          <div className="flex flex-col md:flex-row md:h-[480px] flex-1 min-h-0">
+            {/* Categories — horizontal chips on mobile, vertical sidebar on desktop */}
+            <div className="md:w-48 md:border-r border-b md:border-b-0 border-white/5 p-2 md:p-3 flex md:block gap-2 md:space-y-2 overflow-x-auto md:overflow-y-auto scrollbar-thin shrink-0">
               {CATEGORIES.map(c => {
                 const count = METHODS.filter(m => m.cat.includes(c.id)).length;
                 const active = cat === c.id;
@@ -154,17 +154,17 @@ export default function DepositModal({ open, onClose, onSuccess }) {
                   <button
                     key={c.id}
                     onClick={() => setCat(c.id)}
-                    className={`w-full text-left p-3 rounded-lg border transition ${active ? 'border-transparent text-white' : 'border-white/5 hover:bg-white/5 text-white/70'}`}
+                    className={`shrink-0 md:w-full text-left p-2 md:p-3 rounded-lg border transition ${active ? 'border-transparent text-white' : 'border-white/5 hover:bg-white/5 text-white/70'}`}
                     style={active ? { background: c.color } : {}}
                   >
                     <div className="flex items-center gap-2">
-                      <div className="w-5 h-5 rounded-full bg-white/10 flex items-center justify-center text-[10px] font-bold">●</div>
+                      <div className="w-5 h-5 rounded-full bg-white/10 flex items-center justify-center text-[10px] font-bold shrink-0">●</div>
                       <div>
-                        <div className="text-xs font-bold uppercase">{c.label}</div>
-                        <div className="text-[10px] opacity-80">{count} methods</div>
+                        <div className="text-[11px] md:text-xs font-bold uppercase">{c.label}</div>
+                        <div className="text-[10px] opacity-80 hidden md:block">{count} methods</div>
                       </div>
                     </div>
-                    <div className="flex gap-1 mt-2">
+                    <div className="hidden md:flex gap-1 mt-2">
                       {sample.map((m, i) => <MethodIcon key={i} m={m} mini />)}
                       {count > sample.length && (
                         <div className="w-5 h-5 rounded bg-black/30 text-white text-[9px] font-bold flex items-center justify-center">+{count - sample.length}</div>
@@ -174,23 +174,23 @@ export default function DepositModal({ open, onClose, onSuccess }) {
                 );
               })}
             </div>
-            {/* Method cards */}
-            <div className="flex-1 p-3 grid grid-cols-2 gap-2 overflow-y-auto scrollbar-thin auto-rows-min">
+            {/* Method cards — single column on mobile, 2 cols on desktop */}
+            <div className="flex-1 p-2 md:p-3 grid grid-cols-1 sm:grid-cols-2 gap-2 overflow-y-auto scrollbar-thin auto-rows-min min-h-0">
               {visible.map(m => (
                 <button
                   key={m.id}
                   onClick={() => { setSelected(m); setAmount(String(m.min)); }}
-                  className="flex items-center gap-3 bg-white text-black rounded-lg p-3 hover:scale-[1.01] transition shadow"
+                  className="flex items-center gap-3 bg-white text-black rounded-lg p-2.5 md:p-3 hover:scale-[1.01] transition shadow"
                 >
                   <MethodIcon m={m} />
-                  <div className="flex-1 text-left">
-                    <div className="text-sm font-bold">{m.label}</div>
+                  <div className="flex-1 text-left min-w-0">
+                    <div className="text-sm font-bold truncate">{m.label}</div>
                     <div className="text-[10px] text-black/50">Min. ${m.min}.00</div>
                   </div>
-                  <ChevronRight className="w-4 h-4 text-black/40" />
+                  <ChevronRight className="w-4 h-4 text-black/40 shrink-0" />
                 </button>
               ))}
-              {!visible.length && <div className="text-white/40 text-sm py-8 col-span-2 text-center">No methods in this category.</div>}
+              {!visible.length && <div className="text-white/40 text-sm py-8 col-span-full text-center">No methods in this category.</div>}
             </div>
           </div>
         )}
