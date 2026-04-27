@@ -215,26 +215,51 @@ export default function OTCChart({
       ctx.fillText(fmt(s.livePrice), chartW + 6, y);
     }
 
-    // Active trade overlays — prominent vertical/horizontal markers
+    // Active trade overlays — dotted markers connecting entry & expiry
     for (const t of s.activeTrades || []) {
       const entrySec = Math.floor(new Date(t.openedAt).getTime() / 1000);
       const expSec = Math.floor(new Date(t.expiresAt).getTime() / 1000);
       const xEntry = timeToX(entrySec), xExp = timeToX(expSec);
       const yEntry = priceToY(t.entryPrice);
-      // Entry horizontal price line — thick white dashed
-      ctx.strokeStyle = 'rgba(255,255,255,0.95)'; ctx.lineWidth = 1.5; ctx.setLineDash([6, 4]);
-      ctx.beginPath(); ctx.moveTo(0, yEntry); ctx.lineTo(chartW, yEntry); ctx.stroke();
-      // Entry vertical line — bold
+      const live = s.livePrice ?? t.entryPrice;
+      const winning = (t.direction === 'up' && live > t.entryPrice) || (t.direction === 'down' && live < t.entryPrice);
+      const dirColor = t.direction === 'up' ? '#00b97a' : '#ff5555';
+
+      // Dotted vertical line @ entry (BEGIN)
       if (xEntry > 0 && xEntry < chartW) {
-        ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 2;
+        ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = 1.5; ctx.setLineDash([1, 4]);
         ctx.beginPath(); ctx.moveTo(xEntry, 0); ctx.lineTo(xEntry, chartH); ctx.stroke();
       }
-      // Expiry vertical line — bright yellow, bold solid
+      // Dotted vertical line @ expiry (END) — yellow
       if (xExp > 0 && xExp < chartW) {
-        ctx.strokeStyle = '#f0b90b'; ctx.lineWidth = 2; ctx.setLineDash([]);
+        ctx.strokeStyle = '#f0b90b'; ctx.lineWidth = 1.5; ctx.setLineDash([1, 4]);
         ctx.beginPath(); ctx.moveTo(xExp, 0); ctx.lineTo(xExp, chartH); ctx.stroke();
       }
+
+      // Dotted horizontal segment FROM entry TO expiry at the entry-price level (direction color)
+      const xFrom = Math.max(0, Math.min(chartW, xEntry));
+      const xTo = Math.max(0, Math.min(chartW, xExp));
+      ctx.strokeStyle = dirColor; ctx.lineWidth = 1.8; ctx.setLineDash([1, 4]);
+      ctx.beginPath(); ctx.moveTo(xFrom, yEntry); ctx.lineTo(xTo, yEntry); ctx.stroke();
       ctx.setLineDash([]); ctx.lineWidth = 1;
+
+      // Small filled dot at entry point
+      if (xEntry > 0 && xEntry < chartW) {
+        ctx.fillStyle = dirColor;
+        ctx.beginPath(); ctx.arc(xEntry, yEntry, 5, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#0c1015'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(xEntry, yEntry, 5, 0, Math.PI * 2); ctx.stroke();
+        ctx.lineWidth = 1;
+      }
+      // Small filled dot at expiry point (outline only — hollow)
+      if (xExp > 0 && xExp < chartW) {
+        ctx.fillStyle = '#0c1015';
+        ctx.beginPath(); ctx.arc(xExp, yEntry, 5, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = dirColor; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(xExp, yEntry, 5, 0, Math.PI * 2); ctx.stroke();
+        ctx.lineWidth = 1;
+      }
+
       // Section labels with backdrop pills
       ctx.font = 'bold 9px Inter';
       ctx.textBaseline = 'middle';
@@ -255,8 +280,6 @@ export default function OTCChart({
       ctx.fillStyle = '#0c1015'; ctx.font = 'bold 9px Inter';
       ctx.fillText(fmt(t.entryPrice), chartW + 6, yEntry);
 
-      const live = s.livePrice ?? t.entryPrice;
-      const winning = (t.direction === 'up' && live > t.entryPrice) || (t.direction === 'down' && live < t.entryPrice);
       const pnl = winning ? +(t.amount * s.payoutPct).toFixed(2) : -t.amount;
       const remaining = Math.max(0, Math.ceil((new Date(t.expiresAt).getTime() - Date.now()) / 1000));
       const arrow = t.direction === 'up' ? '▲' : '▼';

@@ -117,8 +117,6 @@ export default function AccountSwitcher({ user, onUserUpdate, onOpenDeposit, onO
 
           {/* RIGHT: Action menu */}
           <div className="w-full sm:w-44 p-3 flex flex-col text-sm">
-            <NavBtn onClick={() => { setOpen(false); onOpenDeposit?.(); }}><Wallet className="w-4 h-4" /> Deposit</NavBtn>
-            <NavBtn onClick={() => { setOpen(false); onOpenWithdrawal?.(); }}><ArrowDownToLine className="w-4 h-4" /> Withdrawal</NavBtn>
             <NavBtn><Receipt className="w-4 h-4" /> Transactions</NavBtn>
             <NavBtn><Activity className="w-4 h-4" /> Trades</NavBtn>
             <NavBtn><User className="w-4 h-4" /> My account</NavBtn>

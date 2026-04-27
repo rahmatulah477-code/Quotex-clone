@@ -367,23 +367,7 @@ export default function TradeTerminal() {
         <main className="flex-1 flex flex-col relative bg-[#0c1015] min-w-0">
           {/* Top floating chart controls */}
           <div className="absolute top-2 md:top-3 left-2 md:left-3 z-20 flex items-center gap-1.5 md:gap-2 flex-wrap max-w-[calc(100%-0.75rem)]">
-            {/* Asset selector — dropdown on desktop, opens a bottom sheet on mobile */}
-            <div className="md:hidden">
-              <button onClick={() => setMobileAssetsOpen(true)} className="bg-[#11161e] border border-white/10 rounded-lg px-2.5 py-1.5 flex items-center gap-2 hover:bg-[#161c26]">
-                <div className="text-left">
-                  <div className="flex items-center gap-1.5">
-                    <div className="text-xs font-bold">{currentAsset?.display || asset}</div>
-                    {currentAsset?.kind === 'live' ? (
-                      <span className="px-1 py-0.5 bg-[#ff5555]/20 text-[#ff5555] text-[8px] font-bold rounded uppercase animate-pulse">LIVE</span>
-                    ) : (
-                      <span className="px-1 py-0.5 bg-[#00b97a]/15 text-[#00b97a] text-[8px] font-bold rounded uppercase">OTC</span>
-                    )}
-                  </div>
-                  <div className="text-[9px] text-[#f0b90b] font-bold leading-none mt-0.5">{Math.round(payoutPct * 100)}% payout</div>
-                </div>
-                <ChevronDown className="w-3.5 h-3.5 text-white/40" />
-              </button>
-            </div>
+            {/* Desktop-only asset selector. On mobile, asset picker lives in the bottom panel */}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <button className="hidden md:flex bg-[#11161e] border border-white/10 rounded-lg px-3 py-2 items-center gap-3 hover:bg-[#161c26] min-w-[170px]">
@@ -437,7 +421,7 @@ export default function TradeTerminal() {
 
             {/* Collapsible Drawing toolbar (bottom-left of chart) */}
             <div className="absolute left-2 md:left-3 z-20 flex flex-col items-start gap-1"
-                 style={{ bottom: 'calc(env(safe-area-inset-bottom, 0px) + 0.75rem)' }}>
+                 style={{ bottom: '0.75rem' }}>
               {/* Expanded tools */}
               <AnimatePresence>
                 {toolsOpen && (
@@ -468,43 +452,82 @@ export default function TradeTerminal() {
                 <Pencil className="w-4 h-4" />
               </button>
             </div>
-
-            {/* Mobile: Floating Up/Down quick-action — bottom-right, always visible */}
-            <div className="md:hidden absolute right-2 z-20 flex flex-col gap-2"
-                 style={{ bottom: 'calc(env(safe-area-inset-bottom, 0px) + 4.25rem)' }}>
-              <button onClick={() => placeTrade('up')} className="w-14 h-14 rounded-full bg-[#00b97a] hover:bg-[#00a86d] shadow-[0_6px_20px_rgba(0,185,122,0.45)] flex items-center justify-center active:scale-95 transition">
-                <TrendingUp className="w-6 h-6 text-white" />
-              </button>
-              <button onClick={() => placeTrade('down')} className="w-14 h-14 rounded-full bg-[#ff5555] hover:bg-[#ee4444] shadow-[0_6px_20px_rgba(255,85,85,0.45)] flex items-center justify-center active:scale-95 transition">
-                <TrendingDown className="w-6 h-6 text-white" />
-              </button>
-            </div>
-
-            {/* Mobile: Active trade compact overlay (top-right under header controls) */}
-            {activeTrades.length > 0 && (
-              <div className="md:hidden absolute top-14 right-2 z-10 bg-[#11161e]/90 backdrop-blur border border-white/10 rounded-lg p-2 min-w-[128px]">
-                <MobileActiveTrade trade={activeTrades[0]} live={livePrice} pct={payoutPct} />
-              </div>
-            )}
           </div>
 
-          {/* Mobile bottom action bar — fixed Quotex-style trade controls */}
+          {/* ===== Mobile permanent bottom trade panel (Quotex-style) ===== */}
           <div className="md:hidden border-t border-white/5 bg-[#0a0d12] shrink-0"
                style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
-            <div className="grid grid-cols-3 gap-2 px-2 py-2">
-              <button onClick={() => setMobilePanelOpen(true)} className="bg-[#11161e] rounded-lg border border-white/5 px-2 py-1.5 text-left active:bg-white/5">
-                <div className="text-[9px] uppercase text-white/40 leading-none mb-0.5">Time</div>
-                <div className="text-sm font-mono font-bold leading-tight">
-                  {Math.floor(duration / 60).toString().padStart(2, '0')}:{(duration % 60).toString().padStart(2, '0')}
+            {/* Asset row */}
+            <button onClick={() => setMobileAssetsOpen(true)}
+                    className="w-full flex items-center justify-between px-3 py-2 border-b border-white/5 active:bg-white/5">
+              <div className="flex items-center gap-2">
+                <div className={`w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold ${currentAsset?.kind === 'live' ? 'bg-[#ff5555]/20 text-[#ff5555]' : 'bg-[#f0b90b]/20 text-[#f0b90b]'}`}>
+                  {currentAsset?.display?.[0] || 'A'}
                 </div>
+                <div className="text-sm font-bold">{currentAsset?.display || asset}</div>
+                {currentAsset?.kind === 'live' ? (
+                  <span className="px-1 py-0.5 bg-[#ff5555]/20 text-[#ff5555] text-[9px] font-bold rounded uppercase animate-pulse">LIVE</span>
+                ) : (
+                  <span className="px-1 py-0.5 bg-[#00b97a]/15 text-[#00b97a] text-[9px] font-bold rounded uppercase">OTC</span>
+                )}
+                <span className="text-[#f0b90b] font-bold text-sm">{Math.round(payoutPct * 100)}%</span>
+                <ChevronDown className="w-4 h-4 text-white/40" />
+              </div>
+              <div className="text-[10px] text-white/40 font-mono">{fmtPrice(livePrice, decimals)}</div>
+            </button>
+
+            {/* Timer & Investment */}
+            <div className="grid grid-cols-2 gap-2 px-3 pt-2">
+              {/* Timer */}
+              <div className="relative rounded-md border border-white/10 bg-[#11161e] px-2 pt-2 pb-1">
+                <span className="absolute -top-1.5 left-2 text-[9px] text-white/40 uppercase bg-[#0a0d12] px-1">Timer</span>
+                <div className="flex items-center justify-between">
+                  <button onClick={() => { const i = DURATIONS.findIndex(d => d.v === duration); if (i > 0) setDuration(DURATIONS[i - 1].v); }} className="w-6 h-6 rounded-full bg-white/5 active:bg-white/10 flex items-center justify-center">
+                    <Minus className="w-3.5 h-3.5" />
+                  </button>
+                  <div className="font-mono text-base font-bold">
+                    00:{Math.floor(duration / 60).toString().padStart(2, '0')}:{(duration % 60).toString().padStart(2, '0')}
+                  </div>
+                  <button onClick={() => { const i = DURATIONS.findIndex(d => d.v === duration); if (i < DURATIONS.length - 1) setDuration(DURATIONS[i + 1].v); }} className="w-6 h-6 rounded-full bg-white/5 active:bg-white/10 flex items-center justify-center">
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+              {/* Investment */}
+              <div className="relative rounded-md border border-white/10 bg-[#11161e] px-2 pt-2 pb-1">
+                <span className="absolute -top-1.5 left-2 text-[9px] text-white/40 uppercase bg-[#0a0d12] px-1">Investment</span>
+                <div className="flex items-center justify-between">
+                  <button onClick={() => setAmount(a => Math.max(1, a - 1))} className="w-6 h-6 rounded-full bg-white/5 active:bg-white/10 flex items-center justify-center">
+                    <Minus className="w-3.5 h-3.5" />
+                  </button>
+                  <div className="font-bold text-base">{amount} $</div>
+                  <button onClick={() => setAmount(a => a + 1)} className="w-6 h-6 rounded-full bg-white/5 active:bg-white/10 flex items-center justify-center">
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Payout row */}
+            <div className="flex items-center justify-between px-3 py-1.5 text-xs">
+              <span className="text-white/50">Payout</span>
+              <span className="flex-1 mx-2 border-b border-dotted border-white/15" />
+              <span className="font-bold text-[#00b97a]">{payoutAmount.toFixed(0)} $</span>
+            </div>
+
+            {/* Up / Down */}
+            <div className="grid grid-cols-2 gap-2 px-3 pb-2">
+              <button onClick={() => placeTrade('up')} className="h-11 rounded-lg bg-[#00b97a] hover:bg-[#00a86d] active:scale-[0.98] font-bold text-sm flex items-center justify-between px-4 transition">
+                <span>Up</span>
+                <span className="w-6 h-6 rounded-full bg-white/20 flex items-center justify-center">
+                  <TrendingUp className="w-3.5 h-3.5" />
+                </span>
               </button>
-              <button onClick={() => setMobilePanelOpen(true)} className="bg-[#11161e] rounded-lg border border-white/5 px-2 py-1.5 text-left active:bg-white/5">
-                <div className="text-[9px] uppercase text-white/40 leading-none mb-0.5">Amount</div>
-                <div className="text-sm font-bold leading-tight">${amount}</div>
-              </button>
-              <button onClick={() => setMobilePanelOpen(true)} className="bg-gradient-to-br from-[#00b97a]/20 to-[#f0b90b]/10 rounded-lg border border-[#00b97a]/20 px-2 py-1.5 text-left active:opacity-80">
-                <div className="text-[9px] uppercase text-white/40 leading-none mb-0.5">Payout</div>
-                <div className="text-sm font-bold text-[#00b97a] leading-tight">${payoutAmount.toFixed(2)}</div>
+              <button onClick={() => placeTrade('down')} className="h-11 rounded-lg bg-[#ff5555] hover:bg-[#ee4444] active:scale-[0.98] font-bold text-sm flex items-center justify-between px-4 transition">
+                <span>Down</span>
+                <span className="w-6 h-6 rounded-full bg-white/20 flex items-center justify-center">
+                  <TrendingDown className="w-3.5 h-3.5" />
+                </span>
               </button>
             </div>
           </div>
@@ -541,31 +564,6 @@ export default function TradeTerminal() {
         </aside>
       </div>
 
-      {/* ===================== Mobile bottom-sheet: Trade form ===================== */}
-      <Sheet open={mobilePanelOpen} onOpenChange={setMobilePanelOpen}>
-        <SheetContent side="bottom" className="bg-[#0a0d12] border-white/10 text-white p-0 max-h-[92vh] overflow-y-auto rounded-t-2xl">
-          <SheetTitle className="sr-only">Trade</SheetTitle>
-          <div className="p-4">
-            <div className="w-10 h-1 bg-white/20 rounded-full mx-auto mb-4" />
-            <div className="flex items-center justify-between mb-3">
-              <div>
-                <div className="text-xs text-white/40 flex items-center gap-1">
-                  Asset
-                  {currentAsset?.kind === 'live' ? (
-                    <span className="px-1 py-0.5 bg-[#ff5555]/20 text-[#ff5555] text-[8px] font-bold rounded animate-pulse">LIVE</span>
-                  ) : (
-                    <span className="px-1 py-0.5 bg-[#00b97a]/15 text-[#00b97a] text-[8px] font-bold rounded">OTC</span>
-                  )}
-                </div>
-                <div className="text-lg font-bold">{currentAsset?.display || asset}</div>
-              </div>
-              <div className="text-[#f0b90b] font-bold text-lg">{Math.round(payoutPct * 100)}%</div>
-            </div>
-            <TradeForm compact />
-          </div>
-        </SheetContent>
-      </Sheet>
-
       {/* ===================== Mobile bottom-sheet: Asset selector ===================== */}
       <Sheet open={mobileAssetsOpen} onOpenChange={setMobileAssetsOpen}>
         <SheetContent side="bottom" className="bg-[#0a0d12] border-white/10 text-white p-0 max-h-[90vh] rounded-t-2xl">
@@ -589,7 +587,6 @@ export default function TradeTerminal() {
               { icon: Activity, label: 'Indicators', onClick: () => { setMobileMenuOpen(false); setIndicatorsOpen(true); } },
               { icon: HistoryIcon, label: 'Trade history', onClick: () => { setMobileMenuOpen(false); setHistoryOpen(true); } },
               { icon: Settings, label: 'Settings', onClick: () => { setMobileMenuOpen(false); setSettingsOpen(true); } },
-              { icon: Wallet, label: 'Deposit', onClick: () => { setMobileMenuOpen(false); setDepositOpen(true); } },
               { icon: ArrowDownToLine, label: 'Withdrawal', onClick: () => { setMobileMenuOpen(false); setWithdrawOpen(true); } },
             ].map((it, i) => (
               <button key={i} onClick={it.onClick} className={`w-full flex items-center gap-3 px-3 py-3 rounded-lg text-sm ${it.active ? 'bg-[#00b97a]/15 text-[#00b97a]' : 'text-white/70 hover:bg-white/5'}`}>
