@@ -3,7 +3,30 @@ import { Toaster } from '@/components/ui/sonner';
 
 export const metadata = {
   title: 'TRADING LITE — Online Trading Platform',
-  description: 'Trade 400+ assets with low minimums. Demo & Live accounts.',
+  description: 'Trade 400+ assets with low minimums. Real-time forex, gold and OTC markets. Demo & Live accounts.',
+  applicationName: 'Trading Lite',
+  keywords: ['trading', 'forex', 'binary options', 'gold', 'OTC', 'XAU/USD', 'online trading'],
+  authors: [{ name: 'Trading Lite' }],
+  themeColor: '#0c1015',
+  icons: {
+    icon: [
+      { url: '/icon.svg', type: 'image/svg+xml' },
+    ],
+    apple: '/icon.svg',
+  },
+  openGraph: {
+    title: 'TRADING LITE — Online Trading Platform',
+    description: 'Trade 400+ assets with low minimums. Real-time forex & gold markets.',
+    siteName: 'Trading Lite',
+    type: 'website',
+    images: [{ url: '/icon.svg', width: 512, height: 512, alt: 'Trading Lite' }],
+  },
+  twitter: {
+    card: 'summary',
+    title: 'TRADING LITE — Online Trading Platform',
+    description: 'Trade 400+ assets with low minimums. Real-time forex & gold markets.',
+    images: ['/icon.svg'],
+  },
 };
 
 export const viewport = {
