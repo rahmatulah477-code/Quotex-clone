@@ -25,7 +25,6 @@ const NAV_ITEMS = [
   { id: 'withdrawals', label: 'Withdrawals', icon: ArrowDownToLine },
   { id: 'trades',    label: 'Trades',    icon: Activity },
   { id: 'announcements', label: 'Announcements', icon: Megaphone },
-  { id: 'messages',  label: 'Messages',  icon: MessageSquare },
 ];
 
 const PATTERN_PRESETS = [
@@ -247,8 +246,7 @@ export default function AdminPanel() {
             </div>
           )}
           {view === 'markets' && <MarketsView />}
-          {view === 'announcements' && <PlaceholderView title="Announcements" desc="Broadcast platform-wide messages to all users. Module coming soon." />}
-          {view === 'messages' && <PlaceholderView title="Messages" desc="In-app messaging with users. Module coming soon." />}
+          {view === 'announcements' && <AnnouncementsView />}
         </div>
       </main>
     </div>
@@ -735,4 +733,135 @@ function TradesTable({ trades, onForce, live, closed }) {
 function fmt(n) {
   const v = Number(n || 0);
   return v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function AnnouncementsView() {
+  const [items, setItems] = useState([]);
+  const [title, setTitle] = useState('');
+  const [message, setMessage] = useState('');
+  const [expiresAt, setExpiresAt] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const refresh = async () => {
+    try { const r = await api.adminAnnouncements(); setItems(r.announcements || []); } catch {}
+  };
+  useEffect(() => { refresh(); }, []);
+
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!title.trim() || !message.trim()) { toast.error('Title and message required'); return; }
+    setBusy(true);
+    try {
+      await api.createAnnouncement({
+        title: title.trim(),
+        message: message.trim(),
+        expiresAt: expiresAt ? new Date(expiresAt).toISOString() : null,
+      });
+      toast.success('Announcement posted — visible to all users');
+      setTitle(''); setMessage(''); setExpiresAt('');
+      refresh();
+    } catch (e) { toast.error(e.message); }
+    setBusy(false);
+  };
+
+  const toggle = async (it) => {
+    try {
+      await api.updateAnnouncement(it.id, { active: !it.active });
+      toast.success(`Announcement ${it.active ? 'deactivated' : 'reactivated'}`);
+      refresh();
+    } catch (e) { toast.error(e.message); }
+  };
+
+  const remove = async (id) => {
+    try { await api.deleteAnnouncement(id); toast.success('Announcement deleted'); refresh(); }
+    catch (e) { toast.error(e.message); }
+  };
+
+  return (
+    <div className="space-y-4 max-w-[1100px]">
+      {/* Composer */}
+      <div className="bg-[#11161e] border border-white/5 rounded-xl p-4 sm:p-6">
+        <div className="flex items-center gap-3 mb-4">
+          <div className="w-10 h-10 rounded-full bg-[#1a8eff]/15 flex items-center justify-center">
+            <Megaphone className="w-5 h-5 text-[#1a8eff]" />
+          </div>
+          <div>
+            <div className="text-base font-bold">Broadcast Announcement</div>
+            <div className="text-xs text-white/50">Pops up for every user the next time they open the app. Stays active until you deactivate or it expires.</div>
+          </div>
+        </div>
+        <form onSubmit={submit} className="space-y-3">
+          <div>
+            <label className="text-[10px] uppercase tracking-wider text-white/50 font-bold">Title</label>
+            <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Maintenance window — Saturday 02:00 UTC" className="bg-[#0c1015] border-white/10 mt-1" maxLength={120} />
+          </div>
+          <div>
+            <label className="text-[10px] uppercase tracking-wider text-white/50 font-bold">Message</label>
+            <textarea
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+              placeholder="Detailed message visible to all users..."
+              rows={4}
+              maxLength={2000}
+              className="w-full mt-1 bg-[#0c1015] border border-white/10 rounded-md p-2 text-sm text-white placeholder:text-white/30 focus:outline-none focus:border-[#1a8eff]/60"
+            />
+            <div className="text-[10px] text-white/40 text-right mt-1">{message.length}/2000</div>
+          </div>
+          <div>
+            <label className="text-[10px] uppercase tracking-wider text-white/50 font-bold">Expires at (optional)</label>
+            <Input type="datetime-local" value={expiresAt} onChange={(e) => setExpiresAt(e.target.value)} className="bg-[#0c1015] border-white/10 mt-1" />
+            <div className="text-[10px] text-white/40 mt-1">Leave empty to keep active until you manually deactivate.</div>
+          </div>
+          <Button type="submit" disabled={busy} className="bg-[#1a8eff] hover:bg-[#1278e6] font-bold">
+            <Megaphone className="w-4 h-4 mr-2" /> {busy ? 'Posting…' : 'Post Announcement'}
+          </Button>
+        </form>
+      </div>
+
+      {/* Existing list */}
+      <div className="bg-[#11161e] border border-white/5 rounded-xl">
+        <div className="p-4 border-b border-white/5 flex items-center justify-between">
+          <div>
+            <div className="text-sm font-bold">All Announcements</div>
+            <div className="text-xs text-white/50">{items.length} total · {items.filter(i => i.active && (!i.expiresAt || new Date(i.expiresAt) > new Date())).length} live</div>
+          </div>
+          <Button variant="ghost" size="sm" onClick={refresh}><RefreshCw className="w-4 h-4" /></Button>
+        </div>
+        <div className="divide-y divide-white/5 max-h-[60vh] overflow-y-auto scrollbar-thin">
+          {items.length === 0 ? (
+            <div className="p-12 text-center text-white/40 text-sm">No announcements yet — broadcast your first one above.</div>
+          ) : items.map(it => {
+            const expired = it.expiresAt && new Date(it.expiresAt) < new Date();
+            const live = it.active && !expired;
+            return (
+              <div key={it.id} className="p-4 flex items-start gap-3">
+                <div className={`w-2 h-2 rounded-full mt-2 shrink-0 ${live ? 'bg-[#00b97a] animate-pulse' : 'bg-white/30'}`} />
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <div className="font-bold text-sm">{it.title}</div>
+                    {live && <Badge className="bg-[#00b97a]/20 text-[#00b97a] text-[10px]">LIVE</Badge>}
+                    {expired && <Badge className="bg-white/10 text-white/50 text-[10px]">EXPIRED</Badge>}
+                    {!it.active && !expired && <Badge className="bg-[#f0b90b]/20 text-[#f0b90b] text-[10px]">PAUSED</Badge>}
+                  </div>
+                  <div className="text-xs text-white/60 mt-1 whitespace-pre-wrap">{it.message}</div>
+                  <div className="text-[10px] text-white/40 mt-2">
+                    Posted {new Date(it.createdAt).toLocaleString()}
+                    {it.expiresAt && ` · expires ${new Date(it.expiresAt).toLocaleString()}`}
+                  </div>
+                </div>
+                <div className="flex flex-col gap-1 shrink-0">
+                  <Button size="sm" variant="outline" className="h-7 text-xs border-white/10" onClick={() => toggle(it)}>
+                    {it.active ? 'Deactivate' : 'Activate'}
+                  </Button>
+                  <Button size="sm" className="h-7 text-xs bg-[#ff5555] hover:bg-[#ee4444]" onClick={() => remove(it.id)}>
+                    Delete
+                  </Button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
 }

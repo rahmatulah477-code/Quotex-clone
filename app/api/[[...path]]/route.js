@@ -473,6 +473,97 @@ async function handler(req, { params }) {
         const fresh = await db.collection('withdrawal_requests').findOne({ id });
         return json({ withdrawal: fresh });
       }
+
+      // ============ Admin Announcements ============
+      if (route === 'admin/announcements' && method === 'GET') {
+        const list = await db.collection('announcements').find({}).sort({ createdAt: -1 }).limit(100).toArray();
+        return json({ announcements: list });
+      }
+      if (route === 'admin/announcements' && method === 'POST') {
+        const body = await req.json();
+        const title = String(body.title || '').trim().slice(0, 120);
+        const message = String(body.message || '').trim().slice(0, 2000);
+        if (!title || !message) return json({ error: 'title and message required' }, 400);
+        const expiresAt = body.expiresAt ? new Date(body.expiresAt) : null;
+        const ann = {
+          id: uuidv4(),
+          title, message,
+          active: true,
+          expiresAt,
+          createdAt: new Date(),
+          createdBy: u.email,
+        };
+        await db.collection('announcements').insertOne(ann);
+        return json({ announcement: ann });
+      }
+      if (segments[0] === 'admin' && segments[1] === 'announcements' && segments[2] && method === 'DELETE') {
+        await db.collection('announcements').deleteOne({ id: segments[2] });
+        return json({ ok: true });
+      }
+      if (segments[0] === 'admin' && segments[1] === 'announcements' && segments[2] && method === 'PUT') {
+        const body = await req.json();
+        const update = {};
+        if (body.active !== undefined) update.active = !!body.active;
+        if (body.title !== undefined) update.title = String(body.title).trim().slice(0, 120);
+        if (body.message !== undefined) update.message = String(body.message).trim().slice(0, 2000);
+        if (body.expiresAt !== undefined) update.expiresAt = body.expiresAt ? new Date(body.expiresAt) : null;
+        await db.collection('announcements').updateOne({ id: segments[2] }, { $set: update });
+        const fresh = await db.collection('announcements').findOne({ id: segments[2] });
+        return json({ announcement: fresh });
+      }
+    }
+
+    // ============ Public (auth-required) endpoints ============
+    // Active announcement banner shown to logged-in users
+    if (route === 'announcements/active' && method === 'GET') {
+      const u = await requireUser(req);
+      if (!u) return json({ error: 'unauthorized' }, 401);
+      const now = new Date();
+      const ann = await db.collection('announcements').find({
+        active: true,
+        $or: [
+          { expiresAt: null },
+          { expiresAt: { $gt: now } }
+        ]
+      }).sort({ createdAt: -1 }).limit(1).toArray();
+      return json({ announcement: ann[0] || null });
+    }
+
+    // Leaderboard - top 10 traders by total profit on closed trades
+    if (route === 'leaderboard' && method === 'GET') {
+      const u = await requireUser(req);
+      if (!u) return json({ error: 'unauthorized' }, 401);
+      const top = await db.collection('trades').aggregate([
+        { $match: { status: 'closed' } },
+        { $group: {
+            _id: '$userId',
+            userEmail: { $first: '$userEmail' },
+            totalPnl: { $sum: '$pnl' },
+            wins: { $sum: { $cond: [{ $eq: ['$outcome', 'win'] }, 1, 0] } },
+            losses: { $sum: { $cond: [{ $eq: ['$outcome', 'loss'] }, 1, 0] } },
+            trades: { $sum: 1 },
+        } },
+        { $sort: { totalPnl: -1 } },
+        { $limit: 10 },
+        { $project: { _id: 0, userId: '$_id', userEmail: 1, totalPnl: 1, wins: 1, losses: 1, trades: 1 } }
+      ]).toArray();
+      // Anonymize emails for privacy
+      const anonymized = top.map((row, idx) => {
+        const e = row.userEmail || 'anonymous';
+        const parts = e.split('@');
+        const local = parts[0] || 'anon';
+        const name = local.length <= 2 ? local : `${local.slice(0, 2)}${'*'.repeat(Math.max(2, local.length - 2))}`;
+        return {
+          rank: idx + 1,
+          name,
+          totalPnl: +(row.totalPnl || 0).toFixed(2),
+          wins: row.wins || 0,
+          losses: row.losses || 0,
+          trades: row.trades || 0,
+          isMe: row.userId === u.id,
+        };
+      });
+      return json({ leaderboard: anonymized });
     }
 
     if (route === '' || route === 'health') {

@@ -22,6 +22,7 @@ import OTCChart from '@/components/OTCChart';
 import AccountSwitcher from '@/components/AccountSwitcher';
 import DepositModal from '@/components/DepositModal';
 import WithdrawalModal from '@/components/WithdrawalModal';
+import Leaderboard from '@/components/Leaderboard';
 import { api, getStoredUser, setStoredUser, setToken } from '@/lib/api';
 import { toast } from 'sonner';
 
@@ -77,6 +78,8 @@ export default function TradeTerminal() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [mobilePanelOpen, setMobilePanelOpen] = useState(false); // trade form bottom sheet
   const [mobileAssetsOpen, setMobileAssetsOpen] = useState(false);
+  const [leaderboardOpen, setLeaderboardOpen] = useState(false);
+  const [announcement, setAnnouncement] = useState(null);
   // Indicator toggles (visual only — overlays come in next phase)
   const [ind, setInd] = useState({ rsi: false, ema: false, bb: false });
 
