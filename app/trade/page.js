@@ -162,6 +162,13 @@ export default function TradeTerminal() {
     return () => { stop = true; };
   }, []);
 
+  // Auto-dismiss outcome toast after 6 seconds
+  useEffect(() => {
+    if (!outcomePopup) return;
+    const id = setTimeout(() => setOutcomePopup(null), 6000);
+    return () => clearTimeout(id);
+  }, [outcomePopup]);
+
   const placeTrade = async (direction) => {
     if (!user) return;
     try {
@@ -288,10 +295,10 @@ export default function TradeTerminal() {
       </div>
 
       <div className="grid grid-cols-2 gap-2">
-        <Button onClick={() => { placeTrade('up'); setMobilePanelOpen(false); }} className="h-12 bg-[#00b97a] hover:bg-[#00a86d] font-bold text-base">
+        <Button onClick={() => { placeTrade('up'); setMobilePanelOpen(false); }} className="h-12 bg-[#00b97a] hover:bg-[#00a86d] font-bold text-base glow-pulse-green transition-transform active:scale-95">
           Up <TrendingUp className="w-4 h-4 ml-1" />
         </Button>
-        <Button onClick={() => { placeTrade('down'); setMobilePanelOpen(false); }} className="h-12 bg-[#ff5555] hover:bg-[#ee4444] font-bold text-base">
+        <Button onClick={() => { placeTrade('down'); setMobilePanelOpen(false); }} className="h-12 bg-[#ff5555] hover:bg-[#ee4444] font-bold text-base glow-pulse-red transition-transform active:scale-95">
           Down <TrendingDown className="w-4 h-4 ml-1" />
         </Button>
       </div>
@@ -305,7 +312,7 @@ export default function TradeTerminal() {
       <header className="hidden md:flex items-center justify-between px-4 h-14 border-b border-white/5 bg-[#0a0d12]">
         <div className="flex items-center gap-6">
           <QuotexLogo />
-          <div className="hidden lg:flex items-center gap-1 bg-gradient-to-r from-[#00b97a]/20 to-transparent border border-[#00b97a]/20 rounded-full px-3 py-1.5 text-xs">
+          <div className="hidden lg:flex items-center gap-1 bg-gradient-to-r from-[#00b97a]/30 via-[#1a8eff]/20 to-[#a855f7]/20 animate-gradient-x border border-[#00b97a]/20 rounded-full px-3 py-1.5 text-xs">
             <span className="text-[#00b97a] font-bold">🚀 Get a 50% bonus on your deposit!</span>
             <span className="ml-2 px-1.5 py-0.5 bg-[#00b97a] text-white rounded text-[10px] font-bold">50%</span>
           </div>
@@ -517,13 +524,13 @@ export default function TradeTerminal() {
 
             {/* Up / Down */}
             <div className="grid grid-cols-2 gap-2 px-3 pb-2">
-              <button onClick={() => placeTrade('up')} className="h-11 rounded-lg bg-[#00b97a] hover:bg-[#00a86d] active:scale-[0.98] font-bold text-sm flex items-center justify-between px-4 transition">
+              <button onClick={() => placeTrade('up')} className="h-11 rounded-lg bg-[#00b97a] hover:bg-[#00a86d] active:scale-[0.97] font-bold text-sm flex items-center justify-between px-4 transition glow-pulse-green">
                 <span>Up</span>
                 <span className="w-6 h-6 rounded-full bg-white/20 flex items-center justify-center">
                   <TrendingUp className="w-3.5 h-3.5" />
                 </span>
               </button>
-              <button onClick={() => placeTrade('down')} className="h-11 rounded-lg bg-[#ff5555] hover:bg-[#ee4444] active:scale-[0.98] font-bold text-sm flex items-center justify-between px-4 transition">
+              <button onClick={() => placeTrade('down')} className="h-11 rounded-lg bg-[#ff5555] hover:bg-[#ee4444] active:scale-[0.97] font-bold text-sm flex items-center justify-between px-4 transition glow-pulse-red">
                 <span>Down</span>
                 <span className="w-6 h-6 rounded-full bg-white/20 flex items-center justify-center">
                   <TrendingDown className="w-3.5 h-3.5" />
@@ -598,31 +605,45 @@ export default function TradeTerminal() {
         </SheetContent>
       </Sheet>
 
-      {/* ===================== Outcome popup ===================== */}
-      <Dialog open={!!outcomePopup} onOpenChange={(o) => !o && setOutcomePopup(null)}>
-        <DialogContent className="bg-[#11161e] border-white/10 max-w-sm">
-          <DialogTitle className="sr-only">Trade Result</DialogTitle>
-          {outcomePopup && (
-            <motion.div initial={{ scale: 0.85, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="text-center py-6">
-              <div className={`mx-auto w-20 h-20 rounded-full flex items-center justify-center mb-4 ${outcomePopup.outcome === 'win' ? 'bg-[#00b97a]/20 text-[#00b97a]' : 'bg-[#ff5555]/20 text-[#ff5555]'}`}>
-                {outcomePopup.outcome === 'win' ? <Check className="w-10 h-10" /> : <X className="w-10 h-10" />}
+      {/* ===================== Outcome popup (small bottom-left toast) ===================== */}
+      <AnimatePresence>
+        {outcomePopup && (
+          <motion.div
+            key={outcomePopup.id}
+            initial={{ opacity: 0, x: -40, scale: 0.85 }}
+            animate={{ opacity: 1, x: 0, scale: 1 }}
+            exit={{ opacity: 0, x: -40, scale: 0.9 }}
+            transition={{ type: 'spring', damping: 18, stiffness: 220 }}
+            className="fixed z-50 left-3 sm:left-4 bottom-3 sm:bottom-4 w-[min(88vw,300px)]"
+            style={{ bottom: 'calc(env(safe-area-inset-bottom, 0px) + 1rem)' }}
+          >
+            <div className={`rounded-xl border bg-[#11161e]/95 backdrop-blur-md shadow-2xl overflow-hidden ${
+              outcomePopup.outcome === 'win' ? 'border-[#00b97a]/50 shadow-[#00b97a]/20' : 'border-[#ff5555]/50 shadow-[#ff5555]/20'
+            }`}>
+              <div className={`h-0.5 ${outcomePopup.outcome === 'win' ? 'bg-gradient-to-r from-[#00b97a] via-[#22d3ee] to-[#00b97a]' : 'bg-gradient-to-r from-[#ff5555] via-[#f0b90b] to-[#ff5555]'} animate-pulse`} />
+              <div className="p-3 flex items-center gap-3">
+                <div className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${outcomePopup.outcome === 'win' ? 'bg-[#00b97a]/20 text-[#00b97a]' : 'bg-[#ff5555]/20 text-[#ff5555]'}`}>
+                  {outcomePopup.outcome === 'win' ? <Check className="w-5 h-5" strokeWidth={3} /> : <X className="w-5 h-5" strokeWidth={3} />}
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="text-[10px] uppercase tracking-wider text-white/40 leading-none">
+                    {outcomePopup.outcome === 'win' ? 'You won' : 'You lost'}
+                  </div>
+                  <div className={`text-lg font-extrabold leading-tight ${outcomePopup.outcome === 'win' ? 'text-[#00b97a]' : 'text-[#ff5555]'}`}>
+                    {outcomePopup.outcome === 'win' ? '+' : ''}${outcomePopup.pnl?.toFixed(2)}
+                  </div>
+                  <div className="text-[10px] text-white/50 truncate">
+                    {outcomePopup.asset} · {outcomePopup.direction.toUpperCase()} · ${outcomePopup.amount}
+                  </div>
+                </div>
+                <button onClick={() => setOutcomePopup(null)} className="w-7 h-7 rounded-md hover:bg-white/5 flex items-center justify-center shrink-0">
+                  <X className="w-4 h-4 text-white/40" />
+                </button>
               </div>
-              <div className="text-xs uppercase tracking-widest text-white/40 mb-2">Result</div>
-              <div className={`text-4xl font-extrabold mb-3 ${outcomePopup.outcome === 'win' ? 'text-[#00b97a]' : 'text-[#ff5555]'}`}>
-                {outcomePopup.outcome === 'win' ? '+' : ''}${outcomePopup.pnl?.toFixed(2)}
-              </div>
-              <div className="text-sm text-white/60 mb-4">
-                {outcomePopup.asset} · {outcomePopup.direction.toUpperCase()} · ${outcomePopup.amount}
-              </div>
-              <div className="bg-[#0c1015] rounded-lg p-3 text-xs text-white/50 grid grid-cols-2 gap-2">
-                <div>Entry <div className="text-white font-mono">{fmtPrice(outcomePopup.entryPrice, decimals)}</div></div>
-                <div>Close <div className="text-white font-mono">{fmtPrice(outcomePopup.closePrice, decimals)}</div></div>
-              </div>
-              <Button onClick={() => setOutcomePopup(null)} className="w-full mt-5 bg-[#00b97a] hover:bg-[#00a86d]">Continue Trading</Button>
-            </motion.div>
-          )}
-        </DialogContent>
-      </Dialog>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Deposit/Withdrawal modals */}
       <DepositModal open={depositOpen} onClose={() => setDepositOpen(false)} />

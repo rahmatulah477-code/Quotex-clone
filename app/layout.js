@@ -2,7 +2,7 @@ import './globals.css';
 import { Toaster } from '@/components/ui/sonner';
 
 export const metadata = {
-  title: 'Quotex — Online Trading Platform',
+  title: 'TRADING LITE — Online Trading Platform',
   description: 'Trade 400+ assets with low minimums. Demo & Live accounts.',
 };
 
