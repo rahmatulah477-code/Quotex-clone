@@ -356,6 +356,11 @@ async function handler(req, { params }) {
         const update = {};
         if (body.winRatio !== undefined) update.winRatio = Math.max(0, Math.min(1, Number(body.winRatio)));
         if (body.payoutRate !== undefined) update.payoutRate = Math.max(1, Math.min(5, Number(body.payoutRate)));
+        if (body.manipulationEnabled !== undefined) update.manipulationEnabled = !!body.manipulationEnabled;
+        if (body.bigWinInjection !== undefined) update.bigWinInjection = !!body.bigWinInjection;
+        if (body.dailyProfitTarget !== undefined) update.dailyProfitTarget = Number(body.dailyProfitTarget) || 0;
+        if (body.safetyNet !== undefined) update.safetyNet = Number(body.safetyNet) || 0;
+        if (body.tradePattern !== undefined) update.tradePattern = String(body.tradePattern || '').toUpperCase().slice(0, 32);
         update.updatedAt = new Date();
         await db.collection('settings').updateOne({ id: 'global' }, { $set: update }, { upsert: true });
         const s = await db.collection('settings').findOne({ id: 'global' });
@@ -379,7 +384,38 @@ async function handler(req, { params }) {
         const losses = await db.collection('trades').countDocuments({ outcome: 'loss' });
         const pendingDeposits = await db.collection('deposit_requests').countDocuments({ status: 'pending' });
         const pendingWithdrawals = await db.collection('withdrawal_requests').countDocuments({ status: 'pending' });
-        return json({ totalUsers, openTrades, closedTrades, wins, losses, pendingDeposits, pendingWithdrawals });
+
+        // Aggregations: total approved deposit / withdraw amounts
+        const depAgg = await db.collection('deposit_requests').aggregate([
+          { $match: { status: 'approved' } },
+          { $group: { _id: null, total: { $sum: '$amount' } } }
+        ]).toArray();
+        const wdAgg = await db.collection('withdrawal_requests').aggregate([
+          { $match: { status: 'approved' } },
+          { $group: { _id: null, total: { $sum: '$amount' } } }
+        ]).toArray();
+        // Sum of every user's live balance => money currently in user wallets
+        const balAgg = await db.collection('users').aggregate([
+          { $group: { _id: null, total: { $sum: '$liveBalance' } } }
+        ]).toArray();
+        // Net P/L from house perspective = -SUM(pnl) on closed live trades.
+        // Users winning => house loses. House profit = sum of stakes on losses
+        // minus payouts on wins. We approximate via -1 * sum(user pnl on live).
+        const pnlAgg = await db.collection('trades').aggregate([
+          { $match: { status: 'closed', account: 'live' } },
+          { $group: { _id: null, total: { $sum: '$pnl' } } }
+        ]).toArray();
+
+        const totalDeposit = depAgg[0]?.total || 0;
+        const totalWithdraw = wdAgg[0]?.total || 0;
+        const activeBalance = balAgg[0]?.total || 0;
+        const totalProfit = -1 * (pnlAgg[0]?.total || 0);
+
+        return json({
+          totalUsers, openTrades, closedTrades, wins, losses,
+          pendingDeposits, pendingWithdrawals,
+          totalDeposit, totalWithdraw, activeBalance, totalProfit,
+        });
       }
 
       // Deposit/Withdrawal management

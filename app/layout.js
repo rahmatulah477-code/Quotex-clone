@@ -7,7 +7,6 @@ export const metadata = {
   applicationName: 'Trading Lite',
   keywords: ['trading', 'forex', 'binary options', 'gold', 'OTC', 'XAU/USD', 'online trading'],
   authors: [{ name: 'Trading Lite' }],
-  themeColor: '#0c1015',
   icons: {
     icon: [
       { url: '/icon.svg', type: 'image/svg+xml' },
@@ -35,6 +34,7 @@ export const viewport = {
   maximumScale: 1,
   userScalable: false,
   viewportFit: 'cover',
+  themeColor: '#0c1015',
 };
 
 const App = ({ children }) => {

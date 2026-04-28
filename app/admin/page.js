@@ -1,34 +1,57 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { motion } from 'framer-motion';
 import {
-  Shield, Users, Activity, Target, AlertTriangle, Check, X, RefreshCw,
-  TrendingUp, TrendingDown, LogOut, Wallet, Zap
+  Users, Activity, Target, Check, X, RefreshCw, TrendingUp, TrendingDown,
+  LogOut, Zap, BarChart3, Wallet, ArrowDownToLine, Megaphone, MessageSquare,
+  LayoutDashboard, Globe, Shield, ChevronDown, ChevronRight, Bell, Cpu,
+  TrendingDown as Down, TrendingUp as Up, Power, Rocket, GaugeCircle,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Slider } from '@/components/ui/slider';
-import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
+import { Switch } from '@/components/ui/switch';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
-import QuotexLogo from '@/components/QuotexLogo';
+import TradingLiteLogo from '@/components/TradingLiteLogo';
 import { api, getStoredUser, setStoredUser, setToken } from '@/lib/api';
 import { toast } from 'sonner';
+
+const NAV_ITEMS = [
+  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { id: 'users',     label: 'Users',     icon: Users },
+  { id: 'markets',   label: 'Markets',   icon: Globe },
+  { id: 'deposits',  label: 'Deposits',  icon: Wallet },
+  { id: 'withdrawals', label: 'Withdrawals', icon: ArrowDownToLine },
+  { id: 'trades',    label: 'Trades',    icon: Activity },
+  { id: 'announcements', label: 'Announcements', icon: Megaphone },
+  { id: 'messages',  label: 'Messages',  icon: MessageSquare },
+];
+
+const PATTERN_PRESETS = [
+  { id: 'RANDOM', label: 'Random', icon: X },
+  { id: 'WWL',    label: '2W -> 1L', icon: BarChart3 },
+  { id: 'WLL',    label: '1W -> 2L', icon: Activity },
+  { id: 'CUSTOM', label: 'Custom',   icon: Cpu },
+];
 
 export default function AdminPanel() {
   const router = useRouter();
   const [user, setUser] = useState(null);
+  const [view, setView] = useState('dashboard');
   const [users, setUsers] = useState([]);
   const [openTrades, setOpenTrades] = useState([]);
   const [closedTrades, setClosedTrades] = useState([]);
   const [pendingDeposits, setPendingDeposits] = useState([]);
   const [pendingWithdrawals, setPendingWithdrawals] = useState([]);
   const [stats, setStats] = useState({});
-  const [settings, setSettings] = useState({ winRatio: 0.2, payoutRate: 1.8 });
-  const [tab, setTab] = useState('trades');
-  const [loading, setLoading] = useState(false);
+  const [settings, setSettings] = useState({
+    winRatio: 0.5, payoutRate: 1.85, manipulationEnabled: true,
+    bigWinInjection: false, dailyProfitTarget: 0, safetyNet: 5,
+    tradePattern: 'RANDOM',
+  });
+  const [customPattern, setCustomPattern] = useState('WWL');
+  const [navOpen, setNavOpen] = useState(false);
 
   useEffect(() => {
     const u = getStoredUser();
@@ -51,19 +74,28 @@ export default function AdminPanel() {
       setUsers(a.users || []);
       setOpenTrades(b.trades || []);
       setClosedTrades((c.trades || []).slice(0, 50));
-      setSettings(s.settings || { winRatio: 0.2, payoutRate: 1.8 });
+      const sx = s.settings || {};
+      setSettings(prev => ({ ...prev, ...sx }));
       setStats(st || {});
       setPendingDeposits(dep.deposits || []);
       setPendingWithdrawals(wd.withdrawals || []);
-    } catch (e) { toast.error(e.message); }
+    } catch (e) { /* silent */ }
   };
 
   useEffect(() => {
     if (!user) return;
     refresh();
-    const id = setInterval(refresh, 1500);
+    const id = setInterval(refresh, 2000);
     return () => clearInterval(id);
   }, [user]);
+
+  const saveSettings = async (next) => {
+    try {
+      const r = await api.setSettings(next);
+      setSettings(prev => ({ ...prev, ...(r.settings || {}) }));
+      toast.success('Settings updated');
+    } catch (e) { toast.error(e.message); }
+  };
 
   const force = async (id, outcome) => {
     try {
@@ -73,232 +105,516 @@ export default function AdminPanel() {
     } catch (e) { toast.error(e.message); }
   };
 
-  const saveSettings = async (next) => {
-    setLoading(true);
-    try {
-      const r = await api.setSettings(next);
-      setSettings(r.settings);
-      toast.success('Settings updated');
-    } catch (e) { toast.error(e.message); }
-    finally { setLoading(false); }
-  };
-
   const adjustBalance = async (uid, account, delta) => {
-    try {
-      const r = await api.adminBalance(uid, account, delta);
-      toast.success('Balance adjusted');
-      refresh();
-    } catch (e) { toast.error(e.message); }
+    try { await api.adminBalance(uid, account, delta); toast.success('Balance adjusted'); refresh(); }
+    catch (e) { toast.error(e.message); }
   };
-
   const handleDeposit = async (id, action) => {
-    try {
-      if (action === 'approve') await api.approveDeposit(id);
-      else await api.rejectDeposit(id);
-      toast.success(`Deposit ${action}d`);
-      refresh();
-    } catch (e) { toast.error(e.message); }
+    try { if (action === 'approve') await api.approveDeposit(id); else await api.rejectDeposit(id); toast.success(`Deposit ${action}d`); refresh(); }
+    catch (e) { toast.error(e.message); }
   };
   const handleWithdrawal = async (id, action) => {
-    try {
-      if (action === 'approve') await api.approveWithdrawal(id);
-      else await api.rejectWithdrawal(id);
-      toast.success(`Withdrawal ${action}d`);
-      refresh();
-    } catch (e) { toast.error(e.message); }
+    try { if (action === 'approve') await api.approveWithdrawal(id); else await api.rejectWithdrawal(id); toast.success(`Withdrawal ${action}d`); refresh(); }
+    catch (e) { toast.error(e.message); }
   };
-
   const logout = () => { setToken(null); setStoredUser(null); router.push('/login'); };
 
-  const houseEdge = Math.round((1 - (settings.winRatio ?? 0.2)) * 100);
+  const houseEdge = Math.round((1 - (settings.winRatio ?? 0.5)) * 100);
+  const winPct = Math.round((settings.winRatio ?? 0.5) * 100);
+
+  // Map mode buttons -> winRatio values
+  const setMode = (mode) => {
+    let winRatio;
+    if (mode === 'lose') winRatio = 0.0;
+    else if (mode === 'win') winRatio = 1.0;
+    else if (mode === 'stabilize') winRatio = 0.5;
+    saveSettings({ winRatio });
+  };
+
+  const currentMode = settings.winRatio === 0
+    ? 'lose'
+    : settings.winRatio === 1
+      ? 'win'
+      : settings.winRatio === 0.5
+        ? 'stabilize'
+        : 'manual';
 
   return (
-    <div className="min-h-screen bg-[#0c1015] text-white">
-      <header className="border-b border-white/5 bg-[#0a0d12] px-4 h-14 flex items-center justify-between sticky top-0 z-40">
-        <div className="flex items-center gap-4">
-          <QuotexLogo />
-          <Badge className="bg-[#ff5555]/20 text-[#ff5555] border-[#ff5555]/30">
-            <Shield className="w-3 h-3 mr-1"/> ADMIN CONTROL PANEL
-          </Badge>
+    <div className="min-h-screen bg-[#0c1015] text-white flex">
+      {/* ==================== Sidebar ==================== */}
+      <aside className={`fixed md:static z-40 inset-y-0 left-0 w-60 bg-[#0a0d12] border-r border-white/5 flex flex-col transition-transform ${navOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}`}>
+        <div className="p-4 border-b border-white/5">
+          <div className="flex items-center justify-between">
+            <TradingLiteLogo compact />
+            <button className="md:hidden text-white/60" onClick={() => setNavOpen(false)}><X className="w-4 h-4" /></button>
+          </div>
+          <div className="mt-2 text-[10px] text-white/40 uppercase tracking-wider">Trading Lite v1.0</div>
         </div>
-        <div className="flex items-center gap-2">
-          <Button variant="ghost" onClick={() => router.push('/trade')} className="text-white/70 hover:text-white">
-            <Activity className="w-4 h-4 mr-2"/> Go to terminal
-          </Button>
-          <Button variant="ghost" onClick={refresh} className="text-white/70 hover:text-white">
-            <RefreshCw className="w-4 h-4 mr-2"/> Refresh
-          </Button>
-          <Button variant="ghost" onClick={logout} className="text-[#ff5555]">
-            <LogOut className="w-4 h-4 mr-2"/> Logout
-          </Button>
+        <nav className="flex-1 p-2 space-y-1 overflow-y-auto scrollbar-thin">
+          {NAV_ITEMS.map(it => (
+            <button
+              key={it.id}
+              onClick={() => { setView(it.id); setNavOpen(false); }}
+              className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition ${
+                view === it.id ? 'bg-[#1a8eff]/15 text-[#1a8eff] border border-[#1a8eff]/30' : 'text-white/60 hover:bg-white/5 hover:text-white'
+              }`}
+            >
+              <it.icon className="w-4 h-4 shrink-0" />
+              <span>{it.label}</span>
+              {it.id === 'deposits' && pendingDeposits.length > 0 && (
+                <span className="ml-auto px-1.5 py-0.5 rounded-full bg-[#f0b90b] text-black text-[10px] font-bold">{pendingDeposits.length}</span>
+              )}
+              {it.id === 'withdrawals' && pendingWithdrawals.length > 0 && (
+                <span className="ml-auto px-1.5 py-0.5 rounded-full bg-[#ff5555] text-white text-[10px] font-bold">{pendingWithdrawals.length}</span>
+              )}
+            </button>
+          ))}
+        </nav>
+        <div className="p-2 border-t border-white/5 space-y-1">
+          <button onClick={() => router.push('/trade')} className="w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:bg-white/5 hover:text-white">
+            <ChevronRight className="w-4 h-4" /> Trading Room
+          </button>
+          <button onClick={logout} className="w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-[#ff5555] hover:bg-[#ff5555]/10">
+            <LogOut className="w-4 h-4" /> Logout
+          </button>
         </div>
-      </header>
+      </aside>
+      {navOpen && <div className="fixed inset-0 bg-black/60 z-30 md:hidden" onClick={() => setNavOpen(false)} />}
 
-      <div className="container mx-auto px-4 py-6 max-w-[1400px]">
-        {/* Stat cards */}
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-6">
-          <StatCard icon={Users} label="Users" value={stats.totalUsers || 0} color="#00b97a"/>
-          <StatCard icon={Activity} label="Open trades" value={stats.openTrades || 0} color="#f0b90b"/>
-          <StatCard icon={Check} label="Wins" value={stats.wins || 0} color="#00b97a"/>
-          <StatCard icon={X} label="Losses" value={stats.losses || 0} color="#ff5555"/>
-          <StatCard icon={Target} label="House Edge" value={`${houseEdge}%`} color="#a855f7"/>
-        </div>
-
-        {/* Settings panel */}
-        <Card className="bg-[#11161e] border-white/5 mb-6">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Zap className="w-5 h-5 text-[#00b97a]"/> Market Maker Controls
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="grid md:grid-cols-2 gap-6">
-              <div>
-                <div className="flex justify-between mb-2">
-                  <label className="text-sm text-white/70">User Win Ratio (probability of allowing natural wins)</label>
-                  <span className="font-mono font-bold text-[#00b97a]">{Math.round((settings.winRatio ?? 0.2) * 100)}%</span>
-                </div>
-                <Slider
-                  value={[(settings.winRatio ?? 0.2) * 100]}
-                  onValueChange={(v) => setSettings(s => ({ ...s, winRatio: v[0] / 100 }))}
-                  onValueCommit={(v) => saveSettings({ winRatio: v[0] / 100 })}
-                  min={0} max={100} step={1}
-                />
-                <div className="flex justify-between text-[10px] text-white/40 mt-1">
-                  <span>House edge 100%</span>
-                  <span>Fair 50%</span>
-                  <span>User edge 100%</span>
-                </div>
-                <p className="text-xs text-white/50 mt-3 leading-relaxed">
-                  Lower = more losses for users. Last-second wedge automatically triggers when the engine forces a flip.
-                </p>
+      {/* ==================== Main column ==================== */}
+      <main className="flex-1 min-w-0 flex flex-col">
+        {/* Top bar */}
+        <header className="h-14 sticky top-0 z-20 bg-[#0a0d12]/85 backdrop-blur border-b border-white/5 flex items-center justify-between px-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <button onClick={() => setNavOpen(true)} className="md:hidden text-white/60 hover:text-white">
+              <LayoutDashboard className="w-5 h-5" />
+            </button>
+            <h1 className="text-lg sm:text-xl font-bold capitalize truncate">{view === 'dashboard' ? 'Dashboard Overview' : view}</h1>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button variant="ghost" size="sm" onClick={refresh} className="text-white/60 hover:text-white"><RefreshCw className="w-4 h-4" /></Button>
+            <Button variant="ghost" size="icon" className="text-white/60 hover:text-white relative">
+              <Bell className="w-5 h-5" />
+              {(pendingDeposits.length + pendingWithdrawals.length) > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 w-4 h-4 rounded-full bg-[#ff5555] text-[10px] font-bold flex items-center justify-center">
+                  {pendingDeposits.length + pendingWithdrawals.length}
+                </span>
+              )}
+            </Button>
+            <div className="hidden sm:flex items-center gap-2 bg-[#11161e] border border-white/10 rounded-full px-3 py-1.5">
+              <div className="w-6 h-6 rounded-full bg-[#00b97a]/20 flex items-center justify-center">
+                <Shield className="w-3 h-3 text-[#00b97a]" />
               </div>
-
-              <div>
-                <div className="flex justify-between mb-2">
-                  <label className="text-sm text-white/70">Payout Multiplier</label>
-                  <span className="font-mono font-bold text-[#00b97a]">{Number(settings.payoutRate ?? 1.8).toFixed(2)}x</span>
-                </div>
-                <Slider
-                  value={[Number(settings.payoutRate ?? 1.8) * 100]}
-                  onValueChange={(v) => setSettings(s => ({ ...s, payoutRate: v[0] / 100 }))}
-                  onValueCommit={(v) => saveSettings({ payoutRate: v[0] / 100 })}
-                  min={100} max={300} step={5}
-                />
-                <p className="text-xs text-white/50 mt-3 leading-relaxed">
-                  Effective payout on a winning trade. 1.80x means $10 stake returns $18 (profit $8).
-                </p>
+              <div className="text-xs">
+                <div className="font-bold leading-none">Super Admin</div>
+                <div className="text-[10px] text-white/40 mt-0.5">{user?.email}</div>
               </div>
             </div>
-          </CardContent>
-        </Card>
+          </div>
+        </header>
 
-        {/* Tabs */}
-        <Tabs value={tab} onValueChange={setTab}>
-          <TabsList className="bg-[#11161e] border border-white/5">
-            <TabsTrigger value="trades">Open Trades ({openTrades.length})</TabsTrigger>
-            <TabsTrigger value="history">Recent History ({closedTrades.length})</TabsTrigger>
-            <TabsTrigger value="users">Users ({users.length})</TabsTrigger>
-            <TabsTrigger value="deposits">
-              Deposits {pendingDeposits.length > 0 && <span className="ml-1 px-1.5 rounded-full bg-[#f0b90b] text-black text-[10px] font-bold">{pendingDeposits.length}</span>}
-            </TabsTrigger>
-            <TabsTrigger value="withdrawals">
-              Withdrawals {pendingWithdrawals.length > 0 && <span className="ml-1 px-1.5 rounded-full bg-[#ff5555] text-white text-[10px] font-bold">{pendingWithdrawals.length}</span>}
-            </TabsTrigger>
-          </TabsList>
-
-          <TabsContent value="trades" className="mt-4">
-            <Card className="bg-[#11161e] border-white/5">
-              <CardContent className="p-0">
-                <TradesTable trades={openTrades} onForce={force} live />
-              </CardContent>
-            </Card>
-          </TabsContent>
-
-          <TabsContent value="history" className="mt-4">
-            <Card className="bg-[#11161e] border-white/5">
-              <CardContent className="p-0">
-                <TradesTable trades={closedTrades} closed />
-              </CardContent>
-            </Card>
-          </TabsContent>
-
-          <TabsContent value="users" className="mt-4">
-            <Card className="bg-[#11161e] border-white/5">
-              <CardContent className="p-0 overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead className="bg-[#0a0d12] text-white/50 text-xs uppercase">
-                    <tr>
-                      <th className="text-left p-3">Email</th>
-                      <th className="text-left p-3">Role</th>
-                      <th className="text-right p-3">Demo</th>
-                      <th className="text-right p-3">Live</th>
-                      <th className="text-right p-3">Active</th>
-                      <th className="text-right p-3">Adjust</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {users.map(u => (
-                      <tr key={u.id} className="border-t border-white/5">
-                        <td className="p-3 font-medium">{u.email}</td>
-                        <td className="p-3">
-                          <Badge className={u.role === 'admin' ? 'bg-[#ff5555]/20 text-[#ff5555]' : 'bg-white/5 text-white/70'}>{u.role}</Badge>
-                        </td>
-                        <td className="p-3 text-right font-mono">${u.demoBalance?.toFixed(2)}</td>
-                        <td className="p-3 text-right font-mono">${u.liveBalance?.toFixed(2)}</td>
-                        <td className="p-3 text-right text-xs text-white/50">{u.activeAccount}</td>
-                        <td className="p-3 text-right">
-                          <div className="flex gap-1 justify-end">
-                            <Button size="sm" variant="outline" className="h-7 text-xs border-white/10" onClick={() => adjustBalance(u.id, 'live', 100)}>+$100 Live</Button>
-                            <Button size="sm" variant="outline" className="h-7 text-xs border-white/10" onClick={() => adjustBalance(u.id, 'live', -100)}>-$100 Live</Button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </CardContent>
-            </Card>
-          </TabsContent>
-
-          <TabsContent value="deposits" className="mt-4">
-            <Card className="bg-[#11161e] border-white/5">
-              <CardContent className="p-0">
-                <PaymentTable items={pendingDeposits} type="deposit" onAction={handleDeposit} />
-              </CardContent>
-            </Card>
-          </TabsContent>
-
-          <TabsContent value="withdrawals" className="mt-4">
-            <Card className="bg-[#11161e] border-white/5">
-              <CardContent className="p-0">
-                <PaymentTable items={pendingWithdrawals} type="withdrawal" onAction={handleWithdrawal} />
-              </CardContent>
-            </Card>
-          </TabsContent>
-        </Tabs>
-      </div>
+        {/* View body */}
+        <div className="flex-1 p-4 sm:p-6 overflow-y-auto">
+          {view === 'dashboard' && (
+            <DashboardView
+              stats={stats}
+              settings={settings}
+              setSettings={setSettings}
+              saveSettings={saveSettings}
+              setMode={setMode}
+              currentMode={currentMode}
+              winPct={winPct}
+              houseEdge={houseEdge}
+              customPattern={customPattern}
+              setCustomPattern={setCustomPattern}
+            />
+          )}
+          {view === 'users' && (
+            <UsersView users={users} adjustBalance={adjustBalance} />
+          )}
+          {view === 'deposits' && (
+            <PaymentTable items={pendingDeposits} type="deposit" onAction={handleDeposit} />
+          )}
+          {view === 'withdrawals' && (
+            <PaymentTable items={pendingWithdrawals} type="withdrawal" onAction={handleWithdrawal} />
+          )}
+          {view === 'trades' && (
+            <div className="space-y-4">
+              <SectionTitle title="Open Trades" count={openTrades.length} />
+              <TradesTable trades={openTrades} onForce={force} live />
+              <SectionTitle title="Recent History" count={closedTrades.length} />
+              <TradesTable trades={closedTrades} closed />
+            </div>
+          )}
+          {view === 'markets' && <MarketsView />}
+          {view === 'announcements' && <PlaceholderView title="Announcements" desc="Broadcast platform-wide messages to all users. Module coming soon." />}
+          {view === 'messages' && <PlaceholderView title="Messages" desc="In-app messaging with users. Module coming soon." />}
+        </div>
+      </main>
     </div>
   );
 }
 
-function StatCard({ icon: Icon, label, value, color }) {
+/* ==================== Views ==================== */
+
+function DashboardView({ stats, settings, setSettings, saveSettings, setMode, currentMode, winPct, houseEdge, customPattern, setCustomPattern }) {
   return (
-    <div className="bg-[#11161e] border border-white/5 rounded-xl p-4">
-      <div className="flex items-center gap-2 text-white/50 text-xs mb-1">
-        <Icon className="w-3.5 h-3.5" style={{ color }}/> {label}
+    <div className="space-y-6 max-w-[1400px]">
+      {/* KPI cards */}
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
+        <KpiCard icon={Users} label="Total Users" value={stats.totalUsers || 0} color="#00b97a" />
+        <KpiCard icon={Wallet} label="Total Deposit" value={`$${fmt(stats.totalDeposit)}`} color="#1a8eff" />
+        <KpiCard icon={ArrowDownToLine} label="Total Withdraw" value={`$${fmt(stats.totalWithdraw)}`} color="#ff5555" />
+        <KpiCard icon={GaugeCircle} label="Active Balance" value={`$${fmt(stats.activeBalance)}`} color="#22d3ee" />
+        <KpiCard icon={TrendingUp} label="Total Profit" value={`${(stats.totalProfit ?? 0) >= 0 ? '+' : ''}$${fmt(stats.totalProfit)}`} color="#00b97a" />
       </div>
-      <div className="text-2xl font-extrabold" style={{ color }}>{value}</div>
+
+      {/* Live System Control Center */}
+      <Section
+        icon={Cpu}
+        title="Live System Control Center"
+        subtitle="Manipulate global win rates in real-time."
+        right={
+          <div className="flex items-center gap-3">
+            <div className="hidden sm:flex items-center gap-2 bg-[#0c1015] border border-white/10 rounded-md px-2 py-1.5">
+              <Shield className="w-3.5 h-3.5 text-[#00b97a]" />
+              <span className="text-[10px] uppercase text-white/40">Safety Net: $</span>
+              <Input
+                type="number"
+                value={settings.safetyNet ?? 5}
+                onChange={(e) => setSettings(s => ({ ...s, safetyNet: Number(e.target.value) || 0 }))}
+                onBlur={() => saveSettings({ safetyNet: settings.safetyNet })}
+                className="bg-transparent border-0 h-6 w-12 text-xs p-0 text-white"
+              />
+            </div>
+            <ManipulationToggle
+              enabled={settings.manipulationEnabled !== false}
+              onToggle={(v) => { setSettings(s => ({ ...s, manipulationEnabled: v })); saveSettings({ manipulationEnabled: v }); }}
+            />
+          </div>
+        }
+      >
+        <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-4 gap-3">
+          <ModeButton
+            color="#ff5555"
+            active={currentMode === 'lose'}
+            disabled={settings.manipulationEnabled === false}
+            onClick={() => setMode('lose')}
+            icon={Down}
+            label="Lose Mode"
+            desc="Force users to lose"
+          />
+          <ModeButton
+            color="#00b97a"
+            active={currentMode === 'win'}
+            disabled={settings.manipulationEnabled === false}
+            onClick={() => setMode('win')}
+            icon={Up}
+            label="Win Mode"
+            desc="Let users win"
+          />
+          <ModeButton
+            color="#22d3ee"
+            active={currentMode === 'stabilize'}
+            disabled={settings.manipulationEnabled === false}
+            onClick={() => setMode('stabilize')}
+            icon={Shield}
+            label="Stabilize"
+            desc="50/50 fair odds"
+          />
+          {/* Manual control */}
+          <div className={`bg-[#0c1015] border ${currentMode === 'manual' ? 'border-[#f0b90b]/60' : 'border-white/10'} rounded-xl p-4 ${settings.manipulationEnabled === false ? 'opacity-50 pointer-events-none' : ''}`}>
+            <div className="flex items-center justify-between mb-2">
+              <div className="text-xs uppercase tracking-wider text-white/50 font-bold">Manual Control</div>
+              <span className="text-xs font-bold text-[#f0b90b]">{winPct}%</span>
+            </div>
+            <Slider
+              value={[winPct]}
+              onValueChange={(v) => setSettings(s => ({ ...s, winRatio: v[0] / 100 }))}
+              onValueCommit={(v) => saveSettings({ winRatio: v[0] / 100 })}
+              min={0} max={100} step={1}
+              className="my-3"
+            />
+            <Button onClick={() => saveSettings({ winRatio: settings.winRatio })} className="w-full h-8 bg-[#f0b90b] hover:bg-[#d9a609] text-black text-xs font-bold">
+              Activate Rate
+            </Button>
+          </div>
+        </div>
+        <div className="mt-3 flex items-center justify-between text-[11px] text-white/40">
+          <span>House edge: <span className="text-white/70 font-bold">{houseEdge}%</span></span>
+          <span>Payout multiplier: <span className="text-white/70 font-bold">{Number(settings.payoutRate ?? 1.85).toFixed(2)}x</span></span>
+        </div>
+      </Section>
+
+      {/* Trade Pattern Management */}
+      <Section
+        icon={Target}
+        title="Trade Pattern Management"
+        subtitle="Define specific sequences for trade outcomes (W=Win, L=Loss)."
+      >
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <div className="text-[10px] uppercase tracking-wider text-white/50 font-bold mb-2">Select Active Pattern</div>
+            <div className="grid grid-cols-4 gap-2">
+              {PATTERN_PRESETS.map(p => (
+                <button
+                  key={p.id}
+                  onClick={() => saveSettings({ tradePattern: p.id })}
+                  className={`p-3 rounded-lg border flex flex-col items-center gap-1 transition ${
+                    settings.tradePattern === p.id
+                      ? 'border-[#22d3ee] bg-[#22d3ee]/10 text-white'
+                      : 'border-white/10 bg-[#0c1015] text-white/50 hover:text-white hover:border-white/30'
+                  }`}
+                >
+                  <p.icon className="w-4 h-4" />
+                  <span className="text-[10px] font-medium">{p.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+          <div>
+            <div className="text-[10px] uppercase tracking-wider text-white/50 font-bold mb-2">Custom Sequence Definition</div>
+            <div className="flex items-center gap-2 bg-white rounded-lg p-1.5">
+              <span className="text-black/50 text-xs px-2">⟨/⟩</span>
+              <Input
+                value={customPattern}
+                onChange={(e) => setCustomPattern(e.target.value.toUpperCase().replace(/[^WL]/g, ''))}
+                placeholder="WWL"
+                className="border-0 bg-transparent text-black flex-1 h-7 px-1 focus-visible:ring-0"
+              />
+              <Button
+                onClick={() => saveSettings({ tradePattern: customPattern || 'RANDOM' })}
+                className="h-8 bg-[#1a8eff] hover:bg-[#1278e6] text-white px-4 text-xs font-bold"
+              >
+                Activate
+              </Button>
+            </div>
+            <p className="text-[10px] text-white/40 mt-2 italic">
+              ⓘ Use <span className="font-mono text-white/70">W</span> for Win and <span className="font-mono text-white/70">L</span> for Loss. Example: <span className="font-mono text-[#22d3ee]">WWL</span> = 2 wins followed by 1 loss.
+            </p>
+          </div>
+        </div>
+      </Section>
+
+      {/* Big Win Injection + Daily Profit Target */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <Section icon={Rocket} title="Big Win Injection" subtitle="Recover user confidence after losses.">
+          <div className="flex items-center justify-between">
+            <div className="text-xs text-white/50 max-w-[60%]">
+              Periodically inject a guaranteed user win to keep engagement high after a streak of losses.
+            </div>
+            <Switch
+              checked={!!settings.bigWinInjection}
+              onCheckedChange={(v) => { setSettings(s => ({ ...s, bigWinInjection: v })); saveSettings({ bigWinInjection: v }); }}
+            />
+          </div>
+        </Section>
+        <Section icon={TrendingUp} title="Daily Profit Target" subtitle="Auto-adjust win rates to hit goals.">
+          <div className="flex items-center gap-2">
+            <span className="text-white/50 text-sm">$</span>
+            <Input
+              type="number"
+              value={settings.dailyProfitTarget ?? 0}
+              onChange={(e) => setSettings(s => ({ ...s, dailyProfitTarget: Number(e.target.value) || 0 }))}
+              className="bg-[#0c1015] border-white/10 h-9"
+            />
+            <Button onClick={() => saveSettings({ dailyProfitTarget: settings.dailyProfitTarget })} className="h-9 bg-[#00b97a] hover:bg-[#00a86d] text-xs font-bold">
+              Save
+            </Button>
+          </div>
+        </Section>
+      </div>
+
+      {/* Quick stats row */}
+      <Section icon={Activity} title="Trading Activity" subtitle="Live pulse on platform performance.">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <MiniStat label="Open trades" value={stats.openTrades || 0} color="#f0b90b" />
+          <MiniStat label="Wins" value={stats.wins || 0} color="#00b97a" />
+          <MiniStat label="Losses" value={stats.losses || 0} color="#ff5555" />
+          <MiniStat label="Pending requests" value={(stats.pendingDeposits || 0) + (stats.pendingWithdrawals || 0)} color="#22d3ee" />
+        </div>
+      </Section>
+    </div>
+  );
+}
+
+function ManipulationToggle({ enabled, onToggle }) {
+  return (
+    <div className={`flex items-center gap-2 rounded-lg px-3 py-1.5 border ${enabled ? 'border-[#00b97a]/40 bg-[#00b97a]/10' : 'border-white/10 bg-[#0c1015]'}`}>
+      <Power className={`w-3.5 h-3.5 ${enabled ? 'text-[#00b97a]' : 'text-white/40'}`} />
+      <div className="text-xs leading-tight">
+        <div className="font-bold uppercase tracking-wider">{enabled ? 'Win/Loss ON' : 'Natural'}</div>
+        <div className="text-[9px] text-white/50">{enabled ? 'Admin rate active' : 'Pure market outcome'}</div>
+      </div>
+      <Switch checked={enabled} onCheckedChange={onToggle} />
+    </div>
+  );
+}
+
+function ModeButton({ color, active, disabled, onClick, icon: Icon, label, desc }) {
+  return (
+    <button
+      onClick={onClick}
+      disabled={disabled}
+      className={`relative bg-[#0c1015] border rounded-xl p-4 text-left transition group ${
+        active ? 'border-2 shadow-lg' : 'border-white/10 hover:border-white/30'
+      } ${disabled ? 'opacity-50 cursor-not-allowed' : ''}`}
+      style={active ? { borderColor: color, boxShadow: `0 0 0 1px ${color}55, 0 8px 24px ${color}33` } : {}}
+    >
+      <Icon className="w-6 h-6 mb-2" style={{ color }} />
+      <div className="text-sm font-bold text-white">{label}</div>
+      <div className="text-[10px] text-white/50 mt-1">{desc}</div>
+      {active && (
+        <div className="absolute top-2 right-2 w-2 h-2 rounded-full animate-pulse" style={{ background: color }} />
+      )}
+    </button>
+  );
+}
+
+function KpiCard({ icon: Icon, label, value, color }) {
+  return (
+    <div className="bg-[#11161e] border border-white/5 rounded-xl p-3 sm:p-4">
+      <div className="flex items-center gap-2 mb-2">
+        <div className="w-7 h-7 rounded-full flex items-center justify-center" style={{ background: `${color}22` }}>
+          <Icon className="w-3.5 h-3.5" style={{ color }} />
+        </div>
+        <div className="text-[10px] uppercase tracking-wider text-white/50 font-medium">{label}</div>
+      </div>
+      <div className="text-xl sm:text-2xl font-extrabold" style={{ color }}>{value}</div>
+    </div>
+  );
+}
+
+function MiniStat({ label, value, color }) {
+  return (
+    <div className="bg-[#0c1015] rounded-lg border border-white/5 p-3">
+      <div className="text-[10px] uppercase tracking-wider text-white/40">{label}</div>
+      <div className="text-xl font-bold mt-1" style={{ color }}>{value}</div>
+    </div>
+  );
+}
+
+function Section({ icon: Icon, title, subtitle, right, children }) {
+  return (
+    <div className="bg-[#11161e] border border-white/5 rounded-xl p-4 sm:p-5">
+      <div className="flex items-start gap-3 mb-4">
+        <div className="w-10 h-10 rounded-full bg-[#0c1015] flex items-center justify-center shrink-0">
+          <Icon className="w-5 h-5 text-[#f0b90b]" />
+        </div>
+        <div className="flex-1 min-w-0">
+          <div className="font-bold text-base">{title}</div>
+          {subtitle && <div className="text-xs text-white/50 mt-0.5">{subtitle}</div>}
+        </div>
+        {right}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function SectionTitle({ title, count }) {
+  return (
+    <div className="flex items-center gap-2 text-sm font-bold mt-4 first:mt-0">
+      <span>{title}</span>
+      <span className="text-white/40 text-xs">({count})</span>
+    </div>
+  );
+}
+
+function PlaceholderView({ title, desc }) {
+  return (
+    <div className="bg-[#11161e] border border-white/5 rounded-xl p-12 text-center">
+      <div className="text-2xl font-bold mb-2">{title}</div>
+      <div className="text-sm text-white/50">{desc}</div>
+    </div>
+  );
+}
+
+function MarketsView() {
+  const [assets, setAssets] = useState([]);
+  useEffect(() => {
+    let stop = false;
+    const tick = async () => {
+      try { const r = await api.assets(); if (!stop) setAssets(r.assets || []); } catch {}
+    };
+    tick();
+    const id = setInterval(tick, 4000);
+    return () => { stop = true; clearInterval(id); };
+  }, []);
+  return (
+    <div className="bg-[#11161e] border border-white/5 rounded-xl p-0 overflow-x-auto">
+      <table className="w-full text-sm">
+        <thead className="bg-[#0a0d12] text-white/50 text-xs uppercase">
+          <tr>
+            <th className="text-left p-3">Symbol</th>
+            <th className="text-left p-3">Display</th>
+            <th className="text-left p-3">Kind</th>
+            <th className="text-right p-3">Price</th>
+            <th className="text-right p-3">Payout</th>
+          </tr>
+        </thead>
+        <tbody>
+          {assets.map(a => (
+            <tr key={a.symbol} className="border-t border-white/5">
+              <td className="p-3 font-mono">{a.symbol}</td>
+              <td className="p-3 font-bold">{a.display}</td>
+              <td className="p-3">
+                <Badge className={a.kind === 'live' ? 'bg-[#ff5555]/20 text-[#ff5555]' : 'bg-[#00b97a]/20 text-[#00b97a]'}>{a.kind?.toUpperCase()}</Badge>
+              </td>
+              <td className="p-3 text-right font-mono">{a.price ? Number(a.price).toFixed(a.decimals) : '...'}</td>
+              <td className="p-3 text-right font-bold text-[#f0b90b]">{Math.round((a.payout || 0) * 100)}%</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function UsersView({ users, adjustBalance }) {
+  return (
+    <div className="bg-[#11161e] border border-white/5 rounded-xl p-0 overflow-x-auto">
+      <table className="w-full text-sm">
+        <thead className="bg-[#0a0d12] text-white/50 text-xs uppercase">
+          <tr>
+            <th className="text-left p-3">Email</th>
+            <th className="text-left p-3">Role</th>
+            <th className="text-right p-3">Demo</th>
+            <th className="text-right p-3">Live</th>
+            <th className="text-right p-3">Active</th>
+            <th className="text-right p-3">Adjust</th>
+          </tr>
+        </thead>
+        <tbody>
+          {users.map(u => (
+            <tr key={u.id} className="border-t border-white/5">
+              <td className="p-3 font-medium truncate">{u.email}</td>
+              <td className="p-3">
+                <Badge className={u.role === 'admin' ? 'bg-[#ff5555]/20 text-[#ff5555]' : 'bg-white/5 text-white/70'}>{u.role}</Badge>
+              </td>
+              <td className="p-3 text-right font-mono">${u.demoBalance?.toFixed(2)}</td>
+              <td className="p-3 text-right font-mono">${u.liveBalance?.toFixed(2)}</td>
+              <td className="p-3 text-right text-xs text-white/50">{u.activeAccount}</td>
+              <td className="p-3 text-right">
+                <div className="flex gap-1 justify-end">
+                  <Button size="sm" variant="outline" className="h-7 text-xs border-white/10" onClick={() => adjustBalance(u.id, 'live', 100)}>+$100</Button>
+                  <Button size="sm" variant="outline" className="h-7 text-xs border-white/10" onClick={() => adjustBalance(u.id, 'live', -100)}>-$100</Button>
+                </div>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
 
 function PaymentTable({ items, type, onAction }) {
   if (!items?.length) {
-    return <div className="text-white/40 text-sm text-center py-12">No pending {type} requests.</div>;
+    return <div className="bg-[#11161e] border border-white/5 rounded-xl p-12 text-center text-white/40 text-sm">No pending {type} requests.</div>;
   }
   return (
-    <div className="overflow-x-auto">
+    <div className="bg-[#11161e] border border-white/5 rounded-xl overflow-x-auto">
       <table className="w-full text-sm">
         <thead className="bg-[#0a0d12] text-white/50 text-xs uppercase">
           <tr>
@@ -316,7 +632,7 @@ function PaymentTable({ items, type, onAction }) {
               <td className="p-3 text-xs text-white/60">{new Date(it.createdAt).toLocaleString()}</td>
               <td className="p-3 text-xs">{it.userEmail}</td>
               <td className="p-3 font-bold">{it.method}</td>
-              <td className="p-3 text-xs text-white/60 font-mono max-w-[300px] truncate">
+              <td className="p-3 text-xs text-white/60 font-mono max-w-[260px] truncate">
                 {Object.entries(it.methodData || {}).map(([k, v]) => `${k}=${v}`).join(' · ') || '—'}
               </td>
               <td className="p-3 text-right font-mono font-bold">${Number(it.amount).toFixed(2)}</td>
@@ -336,10 +652,10 @@ function PaymentTable({ items, type, onAction }) {
 
 function TradesTable({ trades, onForce, live, closed }) {
   if (!trades?.length) {
-    return <div className="text-white/40 text-sm text-center py-12">No trades to show.</div>;
+    return <div className="bg-[#11161e] border border-white/5 rounded-xl p-12 text-center text-white/40 text-sm">No trades to show.</div>;
   }
   return (
-    <div className="overflow-x-auto">
+    <div className="bg-[#11161e] border border-white/5 rounded-xl overflow-x-auto">
       <table className="w-full text-sm">
         <thead className="bg-[#0a0d12] text-white/50 text-xs uppercase">
           <tr>
@@ -360,13 +676,13 @@ function TradesTable({ trades, onForce, live, closed }) {
           {trades.map(t => {
             const remaining = Math.max(0, Math.ceil((new Date(t.expiresAt).getTime() - Date.now()) / 1000));
             return (
-              <tr key={t.id} className="border-t border-white/5 hover:bg-white/2">
+              <tr key={t.id} className="border-t border-white/5 hover:bg-white/[0.02]">
                 <td className="p-3 text-xs">{t.userEmail}</td>
                 <td className="p-3 font-bold">{t.asset}</td>
                 <td className="p-3">
                   {t.direction === 'up'
-                    ? <span className="text-[#00b97a] font-bold flex items-center gap-1"><TrendingUp className="w-3 h-3"/> UP</span>
-                    : <span className="text-[#ff5555] font-bold flex items-center gap-1"><TrendingDown className="w-3 h-3"/> DOWN</span>}
+                    ? <span className="text-[#00b97a] font-bold flex items-center gap-1"><TrendingUp className="w-3 h-3" /> UP</span>
+                    : <span className="text-[#ff5555] font-bold flex items-center gap-1"><TrendingDown className="w-3 h-3" /> DOWN</span>}
                 </td>
                 <td className="p-3 text-right font-mono">${t.amount}</td>
                 <td className="p-3 text-right font-mono">{t.entryPrice?.toFixed?.(5)}</td>
@@ -376,7 +692,7 @@ function TradesTable({ trades, onForce, live, closed }) {
                   <td className="p-3 text-right">
                     <Badge className={t.outcome === 'win' ? 'bg-[#00b97a]/20 text-[#00b97a]' : 'bg-[#ff5555]/20 text-[#ff5555]'}>
                       {t.outcome?.toUpperCase()}
-                      {t.wedgeApplied && <Zap className="w-3 h-3 ml-1"/>}
+                      {t.wedgeApplied && <Zap className="w-3 h-3 ml-1" />}
                     </Badge>
                   </td>
                 )}
@@ -401,7 +717,7 @@ function TradesTable({ trades, onForce, live, closed }) {
                       <Button size="sm" className="h-7 px-2 text-xs bg-[#ff5555] hover:bg-[#ee4444]" onClick={() => onForce(t.id, 'loss')}>LOSS</Button>
                       {t.forceOutcome && (
                         <Button size="sm" variant="outline" className="h-7 px-2 text-xs border-white/10" onClick={() => onForce(t.id, '')}>
-                          <X className="w-3 h-3"/>
+                          <X className="w-3 h-3" />
                         </Button>
                       )}
                     </div>
@@ -414,4 +730,9 @@ function TradesTable({ trades, onForce, live, closed }) {
       </table>
     </div>
   );
+}
+
+function fmt(n) {
+  const v = Number(n || 0);
+  return v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }

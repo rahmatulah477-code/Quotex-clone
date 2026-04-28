@@ -196,9 +196,9 @@ export default function TradeTerminal() {
   const pickAsset = (a) => { setAsset(a.symbol); setSearch(''); setMobileAssetsOpen(false); };
 
   // ---------- Asset selector component (shared between mobile + desktop) ----------
-  const AssetList = ({ onPick }) => (
+  const AssetList = ({ onPick, mobileFull }) => (
     <>
-      <div className="flex border-b border-white/5">
+      <div className="flex border-b border-white/5 shrink-0">
         <button onClick={() => setAssetTab('otc')} className={`flex-1 px-4 py-2.5 text-xs font-bold uppercase ${assetTab === 'otc' ? 'text-[#00b97a] border-b-2 border-[#00b97a]' : 'text-white/40'}`}>
           <Zap className="w-3 h-3 inline mr-1" /> OTC
         </button>
@@ -206,13 +206,13 @@ export default function TradeTerminal() {
           <Globe className="w-3 h-3 inline mr-1" /> LIVE MARKET
         </button>
       </div>
-      <div className="p-2 border-b border-white/5">
+      <div className="p-2 border-b border-white/5 shrink-0">
         <div className="flex items-center gap-2 bg-[#0c1015] border border-white/5 rounded px-2 py-1.5">
           <Search className="w-3.5 h-3.5 text-white/30" />
           <input autoFocus placeholder="Search asset..." value={search} onChange={e => setSearch(e.target.value)} className="bg-transparent flex-1 text-xs outline-none text-white/80" />
         </div>
       </div>
-      <div className="max-h-[60vh] md:max-h-[360px] overflow-y-auto scrollbar-thin">
+      <div className={`${mobileFull ? 'flex-1 min-h-0' : 'max-h-[480px]'} overflow-y-auto scrollbar-thin overscroll-contain`} style={{ WebkitOverflowScrolling: 'touch' }}>
         {(assetTab === 'otc' ? filteredOTC : filteredLive).map(a => (
           <button key={a.symbol} onClick={() => onPick(a)} className="w-full flex justify-between items-center px-3 py-2.5 hover:bg-white/5 border-b border-white/[0.03] text-left">
             <div>
@@ -573,10 +573,12 @@ export default function TradeTerminal() {
 
       {/* ===================== Mobile bottom-sheet: Asset selector ===================== */}
       <Sheet open={mobileAssetsOpen} onOpenChange={setMobileAssetsOpen}>
-        <SheetContent side="bottom" className="bg-[#0a0d12] border-white/10 text-white p-0 max-h-[90vh] rounded-t-2xl">
+        <SheetContent side="bottom" className="bg-[#0a0d12] border-white/10 text-white p-0 h-[80vh] flex flex-col rounded-t-2xl overflow-hidden">
           <SheetTitle className="sr-only">Choose asset</SheetTitle>
-          <div className="w-10 h-1 bg-white/20 rounded-full mx-auto my-3" />
-          <AssetList onPick={pickAsset} />
+          <div className="w-10 h-1 bg-white/20 rounded-full mx-auto my-3 shrink-0" />
+          <div className="flex-1 min-h-0 flex flex-col">
+            <AssetList onPick={pickAsset} mobileFull />
+          </div>
         </SheetContent>
       </Sheet>
 
