@@ -547,15 +547,12 @@ async function handler(req, { params }) {
         { $limit: 10 },
         { $project: { _id: 0, userId: '$_id', userEmail: 1, totalPnl: 1, wins: 1, losses: 1, trades: 1 } }
       ]).toArray();
-      // Anonymize emails for privacy
+      // Anonymize using a short stable user ID derived from the UUID
+      const shortId = (uuid) => (uuid || '').replace(/-/g, '').slice(-6).toUpperCase() || 'ANON';
       const anonymized = top.map((row, idx) => {
-        const e = row.userEmail || 'anonymous';
-        const parts = e.split('@');
-        const local = parts[0] || 'anon';
-        const name = local.length <= 2 ? local : `${local.slice(0, 2)}${'*'.repeat(Math.max(2, local.length - 2))}`;
         return {
           rank: idx + 1,
-          name,
+          name: `#${shortId(row.userId)}`,
           totalPnl: +(row.totalPnl || 0).toFixed(2),
           wins: row.wins || 0,
           losses: row.losses || 0,

@@ -324,10 +324,6 @@ export default function TradeTerminal() {
       <header className="hidden md:flex items-center justify-between px-4 h-14 border-b border-white/5 bg-[#0a0d12]">
         <div className="flex items-center gap-6">
           <QuotexLogo />
-          <div className="hidden lg:flex items-center gap-1 bg-gradient-to-r from-[#00b97a]/30 via-[#1a8eff]/20 to-[#a855f7]/20 animate-gradient-x border border-[#00b97a]/20 rounded-full px-3 py-1.5 text-xs">
-            <span className="text-[#00b97a] font-bold">🚀 Get a 50% bonus on your deposit!</span>
-            <span className="ml-2 px-1.5 py-0.5 bg-[#00b97a] text-white rounded text-[10px] font-bold">50%</span>
-          </div>
         </div>
         <div className="flex items-center gap-2">
           <Button size="icon" variant="ghost" className="text-white/60 hover:text-white relative">

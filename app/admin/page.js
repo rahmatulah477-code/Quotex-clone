@@ -569,13 +569,17 @@ function MarketsView() {
   );
 }
 
+function shortId(uuid) {
+  return (uuid || '').replace(/-/g, '').slice(-6).toUpperCase() || 'ANON';
+}
+
 function UsersView({ users, adjustBalance }) {
   return (
     <div className="bg-[#11161e] border border-white/5 rounded-xl p-0 overflow-x-auto">
       <table className="w-full text-sm">
         <thead className="bg-[#0a0d12] text-white/50 text-xs uppercase">
           <tr>
-            <th className="text-left p-3">Email</th>
+            <th className="text-left p-3">User ID</th>
             <th className="text-left p-3">Role</th>
             <th className="text-right p-3">Demo</th>
             <th className="text-right p-3">Live</th>
@@ -586,7 +590,7 @@ function UsersView({ users, adjustBalance }) {
         <tbody>
           {users.map(u => (
             <tr key={u.id} className="border-t border-white/5">
-              <td className="p-3 font-medium truncate">{u.email}</td>
+              <td className="p-3 font-mono text-xs">#{shortId(u.id)}</td>
               <td className="p-3">
                 <Badge className={u.role === 'admin' ? 'bg-[#ff5555]/20 text-[#ff5555]' : 'bg-white/5 text-white/70'}>{u.role}</Badge>
               </td>
@@ -612,38 +616,46 @@ function PaymentTable({ items, type, onAction }) {
     return <div className="bg-[#11161e] border border-white/5 rounded-xl p-12 text-center text-white/40 text-sm">No pending {type} requests.</div>;
   }
   return (
-    <div className="bg-[#11161e] border border-white/5 rounded-xl overflow-x-auto">
-      <table className="w-full text-sm">
-        <thead className="bg-[#0a0d12] text-white/50 text-xs uppercase">
-          <tr>
-            <th className="text-left p-3">Created</th>
-            <th className="text-left p-3">User</th>
-            <th className="text-left p-3">Method</th>
-            <th className="text-left p-3">Details</th>
-            <th className="text-right p-3">Amount</th>
-            <th className="text-right p-3">Action</th>
-          </tr>
-        </thead>
-        <tbody>
-          {items.map(it => (
-            <tr key={it.id} className="border-t border-white/5">
-              <td className="p-3 text-xs text-white/60">{new Date(it.createdAt).toLocaleString()}</td>
-              <td className="p-3 text-xs">{it.userEmail}</td>
-              <td className="p-3 font-bold">{it.method}</td>
-              <td className="p-3 text-xs text-white/60 font-mono max-w-[260px] truncate">
-                {Object.entries(it.methodData || {}).map(([k, v]) => `${k}=${v}`).join(' · ') || '—'}
-              </td>
-              <td className="p-3 text-right font-mono font-bold">${Number(it.amount).toFixed(2)}</td>
-              <td className="p-3 text-right">
-                <div className="flex gap-1 justify-end">
-                  <Button size="sm" className="h-7 px-2 text-xs bg-[#00b97a] hover:bg-[#00a86d]" onClick={() => onAction(it.id, 'approve')}>Approve</Button>
-                  <Button size="sm" className="h-7 px-2 text-xs bg-[#ff5555] hover:bg-[#ee4444]" onClick={() => onAction(it.id, 'reject')}>Reject</Button>
+    <div className="space-y-3">
+      {items.map(it => {
+        const data = it.methodData || {};
+        const screenshot = data.screenshot;
+        return (
+          <div key={it.id} className="bg-[#11161e] border border-white/5 rounded-xl p-4 flex flex-col md:flex-row gap-4">
+            {screenshot && (
+              <a href={screenshot} target="_blank" rel="noreferrer" className="shrink-0">
+                <img src={screenshot} alt="Transaction screenshot" className="w-full md:w-32 h-32 object-cover rounded-lg border border-white/10 hover:border-[#1a8eff] transition" />
+              </a>
+            )}
+            <div className="flex-1 min-w-0">
+              <div className="flex items-start justify-between gap-3 mb-2">
+                <div>
+                  <div className="font-bold text-sm uppercase">{it.method}</div>
+                  <div className="text-[10px] text-white/40 font-mono">User #{shortId(it.userId)} · {new Date(it.createdAt).toLocaleString()}</div>
                 </div>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+                <div className="text-right">
+                  <div className="text-lg font-extrabold font-mono text-[#00b97a]">${Number(it.amount).toFixed(2)}</div>
+                  <div className="text-[10px] text-white/40">USD</div>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-3">
+                {Object.entries(data)
+                  .filter(([k]) => k !== 'screenshot')
+                  .map(([k, v]) => (
+                    <div key={k} className="bg-[#0c1015] border border-white/5 rounded-md px-2.5 py-1.5">
+                      <div className="text-[9px] uppercase tracking-wider text-white/40">{k.replace(/_/g, ' ')}</div>
+                      <div className="text-xs font-mono break-all">{String(v)}</div>
+                    </div>
+                  ))}
+              </div>
+              <div className="flex justify-end gap-2">
+                <Button size="sm" className="h-8 px-3 text-xs bg-[#00b97a] hover:bg-[#00a86d]" onClick={() => onAction(it.id, 'approve')}>Approve</Button>
+                <Button size="sm" className="h-8 px-3 text-xs bg-[#ff5555] hover:bg-[#ee4444]" onClick={() => onAction(it.id, 'reject')}>Reject</Button>
+              </div>
+            </div>
+          </div>
+        );
+      })}
     </div>
   );
 }
