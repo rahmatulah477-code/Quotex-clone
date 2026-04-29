@@ -31,7 +31,8 @@ const DURATIONS = [
   { v: 60, l: '1m' }, { v: 180, l: '3m' }, { v: 300, l: '5m' }
 ];
 const INTERVALS = [
-  { v: 5, l: '5s' }, { v: 15, l: '15s' }, { v: 60, l: '1m' }
+  { v: 5, l: '5s' }, { v: 15, l: '15s' }, { v: 60, l: '1m' },
+  { v: 180, l: '3m' }, { v: 300, l: '5m' }, { v: 600, l: '10m' }
 ];
 
 function fmtPrice(p, d = 5) {
@@ -370,11 +371,15 @@ export default function TradeTerminal() {
 
       {/* ===================== BODY ===================== */}
       <div className="flex flex-1 overflow-hidden">
-        {/* Desktop left rail */}
-        <aside className="hidden md:flex w-16 border-r border-white/5 bg-[#0a0d12] flex-col items-center py-3 gap-2">
+        {/* Desktop left rail — labelled navigation */}
+        <aside className="hidden md:flex w-48 border-r border-white/5 bg-[#0a0d12] flex-col py-2 gap-0.5 shrink-0">
           <RailBtn icon={BarChart3} label="Trade" active />
+          <RailBtn icon={Trophy} label="Leaderboard" onClick={() => setLeaderboardOpen(true)} />
           <RailBtn icon={Activity} label="Indicators" onClick={() => setIndicatorsOpen(true)} />
-          <RailBtn icon={Clock} label="History" onClick={() => setHistoryOpen(true)} />
+          <RailBtn icon={HistoryIcon} label="History" onClick={() => setHistoryOpen(true)} />
+          <RailBtn icon={Wallet} label="Deposit" onClick={() => setDepositOpen(true)} />
+          <RailBtn icon={ArrowDownToLine} label="Withdraw" onClick={() => setWithdrawOpen(true)} />
+          <div className="flex-1" />
           <RailBtn icon={Settings} label="Settings" onClick={() => setSettingsOpen(true)} />
         </aside>
 
@@ -804,8 +809,16 @@ export default function TradeTerminal() {
 
 function RailBtn({ icon: Icon, label, active, onClick }) {
   return (
-    <button onClick={onClick} title={label} className={`w-10 h-10 rounded-lg flex items-center justify-center ${active ? 'bg-[#00b97a]/20 text-[#00b97a]' : 'text-white/40 hover:text-white hover:bg-white/5'}`}>
-      <Icon className="w-5 h-5" />
+    <button
+      onClick={onClick}
+      className={`mx-2 flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition ${
+        active
+          ? 'bg-[#00b97a]/15 text-[#00b97a] border border-[#00b97a]/20'
+          : 'text-white/60 hover:bg-white/5 hover:text-white'
+      }`}
+    >
+      <Icon className="w-4 h-4 shrink-0" />
+      <span className="truncate">{label}</span>
     </button>
   );
 }

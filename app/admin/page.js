@@ -238,12 +238,7 @@ export default function AdminPanel() {
             <PaymentTable items={pendingWithdrawals} type="withdrawal" onAction={handleWithdrawal} />
           )}
           {view === 'trades' && (
-            <div className="space-y-4">
-              <SectionTitle title="Open Trades" count={openTrades.length} />
-              <TradesTable trades={openTrades} onForce={force} live />
-              <SectionTitle title="Recent History" count={closedTrades.length} />
-              <TradesTable trades={closedTrades} closed />
-            </div>
+            <TradesView openTrades={openTrades} closedTrades={closedTrades} onForce={force} />
           )}
           {view === 'markets' && <MarketsView />}
           {view === 'announcements' && <AnnouncementsView />}
@@ -608,39 +603,62 @@ function shortId(uuid) {
 }
 
 function UsersView({ users, adjustBalance }) {
+  const [q, setQ] = useState('');
+  const filtered = users.filter(u => {
+    if (!q) return true;
+    const query = q.toLowerCase();
+    return shortId(u.id).toLowerCase().includes(query)
+      || (u.email || '').toLowerCase().includes(query)
+      || (u.role || '').toLowerCase().includes(query);
+  });
   return (
-    <div className="bg-[#11161e] border border-white/5 rounded-xl p-0 overflow-x-auto">
-      <table className="w-full text-sm">
-        <thead className="bg-[#0a0d12] text-white/50 text-xs uppercase">
-          <tr>
-            <th className="text-left p-3">User ID</th>
-            <th className="text-left p-3">Role</th>
-            <th className="text-right p-3">Demo</th>
-            <th className="text-right p-3">Live</th>
-            <th className="text-right p-3">Active</th>
-            <th className="text-right p-3">Adjust</th>
-          </tr>
-        </thead>
-        <tbody>
-          {users.map(u => (
-            <tr key={u.id} className="border-t border-white/5">
-              <td className="p-3 font-mono text-xs">#{shortId(u.id)}</td>
-              <td className="p-3">
-                <Badge className={u.role === 'admin' ? 'bg-[#ff5555]/20 text-[#ff5555]' : 'bg-white/5 text-white/70'}>{u.role}</Badge>
-              </td>
-              <td className="p-3 text-right font-mono">${u.demoBalance?.toFixed(2)}</td>
-              <td className="p-3 text-right font-mono">${u.liveBalance?.toFixed(2)}</td>
-              <td className="p-3 text-right text-xs text-white/50">{u.activeAccount}</td>
-              <td className="p-3 text-right">
-                <div className="flex gap-1 justify-end">
-                  <Button size="sm" variant="outline" className="h-7 text-xs border-white/10" onClick={() => adjustBalance(u.id, 'live', 100)}>+$100</Button>
-                  <Button size="sm" variant="outline" className="h-7 text-xs border-white/10" onClick={() => adjustBalance(u.id, 'live', -100)}>-$100</Button>
-                </div>
-              </td>
+    <div className="space-y-3">
+      <div className="flex items-center gap-2 bg-[#11161e] border border-white/10 rounded-lg px-3 py-2 max-w-md">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-white/40"><circle cx="11" cy="11" r="7" /><path d="m21 21-4.3-4.3" /></svg>
+        <input
+          placeholder="Search by user ID, email, or role..."
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          className="bg-transparent flex-1 text-sm outline-none text-white placeholder:text-white/30"
+        />
+        {q && <button onClick={() => setQ('')} className="text-white/40 hover:text-white text-xs">Clear</button>}
+      </div>
+      <div className="bg-[#11161e] border border-white/5 rounded-xl p-0 overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead className="bg-[#0a0d12] text-white/50 text-xs uppercase">
+            <tr>
+              <th className="text-left p-3">User ID</th>
+              <th className="text-left p-3">Role</th>
+              <th className="text-right p-3">Demo</th>
+              <th className="text-right p-3">Live</th>
+              <th className="text-right p-3">Active</th>
+              <th className="text-right p-3">Adjust</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {filtered.map(u => (
+              <tr key={u.id} className="border-t border-white/5">
+                <td className="p-3 font-mono text-xs">#{shortId(u.id)}</td>
+                <td className="p-3">
+                  <Badge className={u.role === 'admin' ? 'bg-[#ff5555]/20 text-[#ff5555]' : 'bg-white/5 text-white/70'}>{u.role}</Badge>
+                </td>
+                <td className="p-3 text-right font-mono">${u.demoBalance?.toFixed(2)}</td>
+                <td className="p-3 text-right font-mono">${u.liveBalance?.toFixed(2)}</td>
+                <td className="p-3 text-right text-xs text-white/50">{u.activeAccount}</td>
+                <td className="p-3 text-right">
+                  <div className="flex gap-1 justify-end">
+                    <Button size="sm" variant="outline" className="h-7 text-xs border-white/10" onClick={() => adjustBalance(u.id, 'live', 100)}>+$100</Button>
+                    <Button size="sm" variant="outline" className="h-7 text-xs border-white/10" onClick={() => adjustBalance(u.id, 'live', -100)}>-$100</Button>
+                  </div>
+                </td>
+              </tr>
+            ))}
+            {filtered.length === 0 && (
+              <tr><td colSpan={6} className="p-8 text-center text-white/40 text-xs">No users match your search.</td></tr>
+            )}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
@@ -772,6 +790,71 @@ function TradesTable({ trades, onForce, live, closed }) {
           })}
         </tbody>
       </table>
+    </div>
+  );
+}
+
+function TradesView({ openTrades, closedTrades, onForce }) {
+  const [q, setQ] = useState('');
+  const [range, setRange] = useState('all'); // daily | weekly | monthly | all
+
+  const now = Date.now();
+  const cutoff = range === 'daily' ? now - 24 * 3600e3
+    : range === 'weekly' ? now - 7 * 24 * 3600e3
+    : range === 'monthly' ? now - 30 * 24 * 3600e3
+    : 0;
+
+  const filterRow = (t) => {
+    if (cutoff) {
+      const when = new Date(t.openedAt || t.resolvedAt || t.createdAt || 0).getTime();
+      if (when < cutoff) return false;
+    }
+    if (!q) return true;
+    const s = q.toLowerCase();
+    return shortId(t.userId).toLowerCase().includes(s)
+      || (t.userEmail || '').toLowerCase().includes(s)
+      || (t.asset || '').toLowerCase().includes(s)
+      || (t.direction || '').toLowerCase().includes(s);
+  };
+
+  const openFiltered = openTrades.filter(filterRow);
+  const closedFiltered = closedTrades.filter(filterRow);
+
+  return (
+    <div className="space-y-4">
+      {/* Filter bar */}
+      <div className="flex flex-col sm:flex-row gap-2">
+        <div className="flex items-center gap-2 bg-[#11161e] border border-white/10 rounded-lg px-3 py-2 flex-1">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-white/40"><circle cx="11" cy="11" r="7" /><path d="m21 21-4.3-4.3" /></svg>
+          <input
+            placeholder="Search by user ID, email, asset, direction..."
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            className="bg-transparent flex-1 text-sm outline-none text-white placeholder:text-white/30"
+          />
+          {q && <button onClick={() => setQ('')} className="text-white/40 hover:text-white text-xs">Clear</button>}
+        </div>
+        <div className="flex items-center gap-1 bg-[#11161e] border border-white/10 rounded-lg p-1">
+          {[
+            { v: 'daily', l: 'Daily' },
+            { v: 'weekly', l: 'Weekly' },
+            { v: 'monthly', l: 'Monthly' },
+            { v: 'all', l: 'All time' },
+          ].map(opt => (
+            <button
+              key={opt.v}
+              onClick={() => setRange(opt.v)}
+              className={`px-3 py-1 rounded text-xs font-semibold transition ${range === opt.v ? 'bg-[#1a8eff] text-white' : 'text-white/50 hover:text-white'}`}
+            >
+              {opt.l}
+            </button>
+          ))}
+        </div>
+      </div>
+      <SectionTitle title="Open Trades" count={openFiltered.length} />
+      <TradesTable trades={openFiltered} onForce={onForce} live />
+      <SectionTitle title="Recent History" count={closedFiltered.length} />
+      <TradesTable trades={closedFiltered} closed />
     </div>
   );
 }
