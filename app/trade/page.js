@@ -7,7 +7,7 @@ import {
   TrendingUp, TrendingDown, ChevronDown, ChevronUp, ChevronRight, ChevronLeft,
   Bell, Plus, Minus, Clock, Activity, BarChart3, Settings, X, Check, Search,
   Globe, Zap, Wallet, ArrowDownToLine, MousePointer, Slash, Square, Eraser,
-  Trash2, History as HistoryIcon, Sliders, Menu, Pencil
+  Trash2, History as HistoryIcon, Sliders, Menu, Pencil, Trophy, Megaphone
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -171,6 +171,15 @@ export default function TradeTerminal() {
     const id = setTimeout(() => setOutcomePopup(null), 6000);
     return () => clearTimeout(id);
   }, [outcomePopup]);
+
+  // Fetch active announcement on mount (every login). The popup is shown each
+  // time the page is opened until the admin deactivates it or it expires.
+  useEffect(() => {
+    if (!user) return;
+    api.activeAnnouncement().then(r => {
+      if (r?.announcement) setAnnouncement(r.announcement);
+    }).catch(() => {});
+  }, [user]);
 
   const placeTrade = async (direction) => {
     if (!user) return;
@@ -569,6 +578,10 @@ export default function TradeTerminal() {
                   {history.map(t => <TradeRow key={t.id} t={t} pct={payoutPct} />)}
                 </>
               )}
+              {/* Leaderboard widget - desktop right panel */}
+              <div className="pt-2">
+                <Leaderboard compact />
+              </div>
             </div>
           </div>
         </aside>
@@ -596,6 +609,7 @@ export default function TradeTerminal() {
           <div className="p-2">
             {[
               { icon: BarChart3, label: 'Trade', active: true, onClick: () => setMobileMenuOpen(false) },
+              { icon: Trophy, label: 'Leaderboard', onClick: () => { setMobileMenuOpen(false); setLeaderboardOpen(true); } },
               { icon: Activity, label: 'Indicators', onClick: () => { setMobileMenuOpen(false); setIndicatorsOpen(true); } },
               { icon: HistoryIcon, label: 'Trade history', onClick: () => { setMobileMenuOpen(false); setHistoryOpen(true); } },
               { icon: Settings, label: 'Settings', onClick: () => { setMobileMenuOpen(false); setSettingsOpen(true); } },
@@ -649,6 +663,54 @@ export default function TradeTerminal() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* Leaderboard side panel (mobile drawer) */}
+      <Sheet open={leaderboardOpen} onOpenChange={setLeaderboardOpen}>
+        <SheetContent side="left" className="bg-[#0a0d12] border-white/5 text-white w-[90vw] max-w-[380px] p-0">
+          <SheetTitle className="sr-only">Leaderboard</SheetTitle>
+          <div className="p-4 border-b border-white/5">
+            <h2 className="text-lg font-bold flex items-center gap-2"><Trophy className="w-5 h-5 text-[#f0b90b]" /> Top Traders</h2>
+            <p className="text-xs text-white/50 mt-1">Live leaderboard · top 10 by total profit</p>
+          </div>
+          <div className="p-3">
+            <Leaderboard />
+          </div>
+        </SheetContent>
+      </Sheet>
+
+      {/* ===================== Admin Announcement popup ===================== */}
+      <Dialog open={!!announcement} onOpenChange={(o) => !o && setAnnouncement(null)}>
+        <DialogContent className="bg-[#0a0d12] border border-[#1a8eff]/40 max-w-md p-0 overflow-hidden">
+          <DialogTitle className="sr-only">Announcement</DialogTitle>
+          {announcement && (
+            <div>
+              <div className="h-1 bg-gradient-to-r from-[#1a8eff] via-[#22d3ee] to-[#00b97a] animate-pulse" />
+              <div className="p-5">
+                <div className="flex items-start gap-3 mb-3">
+                  <div className="w-10 h-10 rounded-full bg-[#1a8eff]/15 flex items-center justify-center shrink-0">
+                    <Megaphone className="w-5 h-5 text-[#1a8eff]" />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="text-[10px] uppercase tracking-wider text-[#1a8eff] font-bold">Announcement</div>
+                    <h3 className="text-base font-bold mt-0.5">{announcement.title}</h3>
+                  </div>
+                </div>
+                <div className="text-sm text-white/70 whitespace-pre-wrap leading-relaxed mb-4">
+                  {announcement.message}
+                </div>
+                {announcement.expiresAt && (
+                  <div className="text-[10px] text-white/40 mb-3">
+                    Active until {new Date(announcement.expiresAt).toLocaleString()}
+                  </div>
+                )}
+                <Button onClick={() => setAnnouncement(null)} className="w-full bg-[#1a8eff] hover:bg-[#1278e6] font-bold">
+                  Got it
+                </Button>
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
 
       {/* Deposit/Withdrawal modals */}
       <DepositModal open={depositOpen} onClose={() => setDepositOpen(false)} />
