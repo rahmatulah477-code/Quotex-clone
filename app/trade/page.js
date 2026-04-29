@@ -173,14 +173,35 @@ export default function TradeTerminal() {
     return () => clearTimeout(id);
   }, [outcomePopup]);
 
-  // Fetch active announcement on mount (every login). The popup is shown each
-  // time the page is opened until the admin deactivates it or it expires.
+  // Fetch active announcement on mount. The popup should show only ONCE per
+  // login session. We use sessionStorage keyed by announcement id so that:
+  //   - it appears the first time the user lands on the dashboard after login
+  //   - dismissing it marks that announcement as seen for the session
+  //   - navigating back to the dashboard in the same session will not show it again
+  //   - a fresh login (sessionStorage cleared) will show it again
+  //   - if admin publishes a NEW announcement with a different id, it will show again
   useEffect(() => {
     if (!user) return;
     api.activeAnnouncement().then(r => {
-      if (r?.announcement) setAnnouncement(r.announcement);
+      const a = r?.announcement;
+      if (!a) return;
+      try {
+        const key = `hasSeenAnnouncement_${a.id || a._id}`;
+        if (typeof window !== 'undefined' && window.sessionStorage.getItem(key)) return;
+      } catch {}
+      setAnnouncement(a);
     }).catch(() => {});
   }, [user]);
+
+  const dismissAnnouncement = () => {
+    if (announcement) {
+      try {
+        const key = `hasSeenAnnouncement_${announcement.id || announcement._id}`;
+        if (typeof window !== 'undefined') window.sessionStorage.setItem(key, '1');
+      } catch {}
+    }
+    setAnnouncement(null);
+  };
 
   const placeTrade = async (direction) => {
     if (!user) return;
@@ -680,7 +701,7 @@ export default function TradeTerminal() {
       </Sheet>
 
       {/* ===================== Admin Announcement popup ===================== */}
-      <Dialog open={!!announcement} onOpenChange={(o) => !o && setAnnouncement(null)}>
+      <Dialog open={!!announcement} onOpenChange={(o) => !o && dismissAnnouncement()}>
         <DialogContent className="bg-[#0a0d12] border border-[#1a8eff]/40 max-w-md p-0 overflow-hidden">
           <DialogTitle className="sr-only">Announcement</DialogTitle>
           {announcement && (
@@ -704,7 +725,7 @@ export default function TradeTerminal() {
                     Active until {new Date(announcement.expiresAt).toLocaleString()}
                   </div>
                 )}
-                <Button onClick={() => setAnnouncement(null)} className="w-full bg-[#1a8eff] hover:bg-[#1278e6] font-bold">
+                <Button onClick={dismissAnnouncement} className="w-full bg-[#1a8eff] hover:bg-[#1278e6] font-bold">
                   Got it
                 </Button>
               </div>
