@@ -47,7 +47,7 @@ export default function AdminPanel() {
   const [settings, setSettings] = useState({
     winRatio: 0.5, payoutRate: 1.85, manipulationEnabled: true,
     bigWinInjection: false, dailyProfitTarget: 0, safetyNet: 5,
-    tradePattern: 'RANDOM',
+    tradePattern: 'RANDOM', minDeposit: 10, minWithdrawal: 10,
   });
   const [customPattern, setCustomPattern] = useState('WWL');
   const [navOpen, setNavOpen] = useState(false);
@@ -422,6 +422,40 @@ function DashboardView({ stats, settings, setSettings, saveSettings, setMode, cu
           </div>
         </Section>
       </div>
+
+      {/* Minimum deposit / withdrawal */}
+      <Section icon={Wallet} title="Deposit & Withdrawal Limits" subtitle="Minimum amounts users can deposit or withdraw.">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <div className="text-[10px] uppercase tracking-wider text-white/50 font-bold mb-1.5">Min Deposit (USD)</div>
+            <div className="flex items-center gap-2">
+              <span className="text-white/50 text-sm">$</span>
+              <Input
+                type="number"
+                min={1}
+                value={settings.minDeposit ?? 10}
+                onChange={(e) => setSettings(s => ({ ...s, minDeposit: Number(e.target.value) || 0 }))}
+                className="bg-[#0c1015] border-white/10 h-9"
+              />
+              <Button onClick={() => saveSettings({ minDeposit: settings.minDeposit })} className="h-9 bg-[#1a8eff] hover:bg-[#1278e6] text-xs font-bold px-4">Save</Button>
+            </div>
+          </div>
+          <div>
+            <div className="text-[10px] uppercase tracking-wider text-white/50 font-bold mb-1.5">Min Withdrawal (USD)</div>
+            <div className="flex items-center gap-2">
+              <span className="text-white/50 text-sm">$</span>
+              <Input
+                type="number"
+                min={1}
+                value={settings.minWithdrawal ?? 10}
+                onChange={(e) => setSettings(s => ({ ...s, minWithdrawal: Number(e.target.value) || 0 }))}
+                className="bg-[#0c1015] border-white/10 h-9"
+              />
+              <Button onClick={() => saveSettings({ minWithdrawal: settings.minWithdrawal })} className="h-9 bg-[#1a8eff] hover:bg-[#1278e6] text-xs font-bold px-4">Save</Button>
+            </div>
+          </div>
+        </div>
+      </Section>
 
       {/* Quick stats row */}
       <Section icon={Activity} title="Trading Activity" subtitle="Live pulse on platform performance.">

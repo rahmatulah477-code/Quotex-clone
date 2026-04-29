@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -13,7 +13,6 @@ import { toast } from 'sonner';
 // transaction hash + screenshot proof, which goes to admin for approval.
 const BINANCE_PAY_ID = '1116347904';
 const BINANCE_NAME = 'Trading Lite';
-const MIN_AMOUNT = 10;
 const MAX_SCREENSHOT_BYTES = 1024 * 1024; // 1 MB
 
 export default function DepositModal({ open, onClose, onSuccess }) {
@@ -22,6 +21,15 @@ export default function DepositModal({ open, onClose, onSuccess }) {
   const [screenshot, setScreenshot] = useState(null); // {dataUrl, name, size}
   const [submitting, setSubmitting] = useState(false);
   const [done, setDone] = useState(false);
+  const [minAmount, setMinAmount] = useState(10);
+
+  useEffect(() => {
+    if (!open) return;
+    api.publicSettings().then(r => {
+      const m = Number(r?.settings?.minDeposit);
+      if (m > 0) setMinAmount(m);
+    }).catch(() => {});
+  }, [open]);
 
   const reset = () => {
     setAmount(''); setTxHash(''); setScreenshot(null); setDone(false);
@@ -50,7 +58,7 @@ export default function DepositModal({ open, onClose, onSuccess }) {
 
   const submit = async () => {
     const amt = Number(amount);
-    if (!(amt >= MIN_AMOUNT)) { toast.error(`Minimum amount is $${MIN_AMOUNT}`); return; }
+    if (!(amt >= minAmount)) { toast.error(`Minimum amount is $${minAmount}`); return; }
     if (!txHash.trim() || txHash.trim().length < 6) { toast.error('Transaction hash is required'); return; }
     if (!screenshot) { toast.error('Please attach a screenshot of your transaction'); return; }
     setSubmitting(true);
@@ -133,11 +141,11 @@ export default function DepositModal({ open, onClose, onSuccess }) {
                 <span className="absolute left-3 top-1/2 -translate-y-1/2 text-white/40 text-sm">$</span>
                 <Input
                   type="number"
-                  min={MIN_AMOUNT}
+                  min={minAmount}
                   step="1"
                   value={amount}
                   onChange={(e) => setAmount(e.target.value)}
-                  placeholder={`Minimum $${MIN_AMOUNT}`}
+                  placeholder={`Minimum $${minAmount}`}
                   className="bg-[#11161e] border-white/10 pl-7 h-11 text-base font-bold"
                 />
               </div>

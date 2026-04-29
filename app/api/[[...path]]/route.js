@@ -257,6 +257,9 @@ async function handler(req, { params }) {
       const amt = Number(amount);
       if (!(amt > 0)) return json({ error: 'invalid amount' }, 400);
       if (!payMethod) return json({ error: 'method required' }, 400);
+      const set = await db.collection('settings').findOne({ id: 'global' });
+      const minDep = Number(set?.minDeposit || 10);
+      if (amt < minDep) return json({ error: `Minimum deposit is $${minDep}` }, 400);
       const dep = {
         id: uuidv4(),
         userId: u.id,
@@ -288,6 +291,9 @@ async function handler(req, { params }) {
       const amt = Number(amount);
       if (!(amt > 0)) return json({ error: 'invalid amount' }, 400);
       if (!payMethod) return json({ error: 'method required' }, 400);
+      const set = await db.collection('settings').findOne({ id: 'global' });
+      const minWd = Number(set?.minWithdrawal || 10);
+      if (amt < minWd) return json({ error: `Minimum withdrawal is $${minWd}` }, 400);
       if ((u.liveBalance || 0) < amt) return json({ error: 'Insufficient live balance' }, 400);
       // Escrow: deduct now, refund on reject
       await db.collection('users').updateOne({ id: u.id }, { $inc: { liveBalance: -amt } });
@@ -361,6 +367,8 @@ async function handler(req, { params }) {
         if (body.dailyProfitTarget !== undefined) update.dailyProfitTarget = Number(body.dailyProfitTarget) || 0;
         if (body.safetyNet !== undefined) update.safetyNet = Number(body.safetyNet) || 0;
         if (body.tradePattern !== undefined) update.tradePattern = String(body.tradePattern || '').toUpperCase().slice(0, 32);
+        if (body.minDeposit !== undefined) update.minDeposit = Math.max(1, Number(body.minDeposit) || 10);
+        if (body.minWithdrawal !== undefined) update.minWithdrawal = Math.max(1, Number(body.minWithdrawal) || 10);
         update.updatedAt = new Date();
         await db.collection('settings').updateOne({ id: 'global' }, { $set: update }, { upsert: true });
         const s = await db.collection('settings').findOne({ id: 'global' });
@@ -514,6 +522,17 @@ async function handler(req, { params }) {
     }
 
     // ============ Public (auth-required) endpoints ============
+    // Public subset of admin settings — min deposit/withdraw thresholds
+    if (route === 'settings/public' && method === 'GET') {
+      const u = await requireUser(req);
+      if (!u) return json({ error: 'unauthorized' }, 401);
+      const s = await db.collection('settings').findOne({ id: 'global' }) || {};
+      return json({ settings: {
+        minDeposit: Number(s.minDeposit || 10),
+        minWithdrawal: Number(s.minWithdrawal || 10),
+      }});
+    }
+
     // Active announcement banner shown to logged-in users
     if (route === 'announcements/active' && method === 'GET') {
       const u = await requireUser(req);
