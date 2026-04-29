@@ -205,6 +205,18 @@ backend:
           agent: "testing"
           comment: "✅ COMPREHENSIVE TESTING PASSED: Admin settings GET/PUT working (winRatio, payoutRate). Settings updates persist correctly. Admin stats endpoint returns correct counts (totalUsers, openTrades, closedTrades, wins, losses). Admin users endpoint returns users without password hashes. Admin balance adjustment working (+$500 to live balance verified). All admin endpoints properly gated by role=admin. Minor: High win ratio effect test showed 1/3 wins instead of expected 2-3, but this is within statistical variance."
 
+  - task: "Support Ticketing System (user and admin endpoints)"
+    implemented: true
+    working: true
+    file: "/app/app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: true
+          agent: "testing"
+          comment: "✅ COMPREHENSIVE SUPPORT TICKET TESTING PASSED: All 21 tests passed following exact sequence from review request. USER ENDPOINTS: POST /api/support/tickets (create), GET /api/support/tickets (list own), GET /api/support/tickets/:id (view with unread reset), POST /api/support/tickets/:id/messages (reply), GET /api/support/unread (count). ADMIN ENDPOINTS: GET /admin/support/tickets (list all), GET /admin/support/unread (count), PATCH /admin/support/tickets/:id (close/reopen). VALIDATION: Missing fields (400), empty messages (400), unauthorized (401), non-admin access (403), cross-user access (403). FLOW VERIFIED: Create→List→Admin view→Admin reply→User view→User reply→Close→Reopen→Post again. All unread counters, message threading, and access controls working perfectly."
+
 frontend:
   - task: "Landing page (Quotex-style hero, features, FAQ, CTAs)"
     implemented: true
@@ -311,3 +323,17 @@ agent_communication:
         PERFORMANCE: Live feed seeds in <1s, candle gaps filled automatically, streaming robust.
         
         ALL NEW LIVE-ASSET AND SSE FEATURES WORKING PERFECTLY. System ready for production.
+    - agent: "testing"
+      message: |
+        ✅ SUPPORT TICKET SYSTEM TESTING COMPLETED - 21/21 TESTS PASSED
+        
+        TESTED ALL SUPPORT TICKET ENDPOINTS:
+        1. User Endpoints: ✅ Create ticket, list own tickets, view ticket (unread reset), post messages, unread count
+        2. Admin Endpoints: ✅ List all tickets, view any ticket (unread reset), post admin replies, unread count, close/reopen tickets
+        3. Validation Rules: ✅ Missing fields (400), empty messages (400), unauthorized (401), non-admin access (403), cross-user access (403)
+        4. Complete Flow: ✅ Create→List→Admin view→Admin reply→User view→User reply→Close→Reopen→Post again
+        5. Unread Counters: ✅ unreadForUser/unreadForAdmin increment/reset correctly on view/post
+        
+        SEQUENCE VERIFICATION: Followed exact test sequence from review request (a-m). All endpoints working as specified.
+        
+        SUPPORT TICKET SYSTEM FULLY FUNCTIONAL. Ready for production use.

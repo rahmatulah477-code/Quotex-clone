@@ -519,6 +519,139 @@ async function handler(req, { params }) {
         const fresh = await db.collection('announcements').findOne({ id: segments[2] });
         return json({ announcement: fresh });
       }
+
+      // ============ Admin Support Tickets ============
+      // List all tickets (optionally filtered by status)
+      if (route === 'admin/support/tickets' && method === 'GET') {
+        const url = new URL(req.url);
+        const status = url.searchParams.get('status') || 'all';
+        const q = status === 'all' ? {} : { status };
+        const list = await db.collection('support_tickets')
+          .find(q)
+          .sort({ lastMessageAt: -1 })
+          .project({ messages: 0 })
+          .limit(300)
+          .toArray();
+        return json({ tickets: list });
+      }
+      // Total unread (admin view) count
+      if (route === 'admin/support/unread' && method === 'GET') {
+        const agg = await db.collection('support_tickets').aggregate([
+          { $group: { _id: null, total: { $sum: '$unreadForAdmin' } } }
+        ]).toArray();
+        return json({ unread: agg[0]?.total || 0 });
+      }
+      // Change ticket status (close/reopen)
+      if (segments[0] === 'admin' && segments[1] === 'support' && segments[2] === 'tickets' && segments[3] && method === 'PATCH') {
+        const body = await req.json().catch(() => ({}));
+        const status = String(body.status || '').toLowerCase();
+        if (!['open', 'closed'].includes(status)) return json({ error: 'bad status' }, 400);
+        await db.collection('support_tickets').updateOne(
+          { id: segments[3] },
+          { $set: { status, updatedAt: new Date() } }
+        );
+        const fresh = await db.collection('support_tickets').findOne({ id: segments[3] });
+        return json({ ticket: fresh });
+      }
+    }
+
+    // ============ Support Tickets (User side) ============
+    // Create new ticket
+    if (route === 'support/tickets' && method === 'POST') {
+      const u = await requireUser(req);
+      if (!u) return json({ error: 'unauthorized' }, 401);
+      const body = await req.json().catch(() => ({}));
+      const subject = String(body.subject || '').trim().slice(0, 150);
+      const message = String(body.message || '').trim().slice(0, 4000);
+      if (!subject || !message) return json({ error: 'Subject and message required' }, 400);
+      const now = new Date();
+      const ticket = {
+        id: uuidv4(),
+        userId: u.id,
+        userEmail: u.email,
+        userName: u.name || u.email,
+        subject,
+        status: 'open',
+        createdAt: now,
+        updatedAt: now,
+        lastMessageAt: now,
+        lastMessage: message,
+        lastSender: 'user',
+        unreadForUser: 0,
+        unreadForAdmin: 1,
+        messages: [{
+          id: uuidv4(),
+          sender: 'user',
+          senderEmail: u.email,
+          text: message,
+          createdAt: now,
+        }],
+      };
+      await db.collection('support_tickets').insertOne(ticket);
+      return json({ ticket });
+    }
+    // List user's own tickets (without full messages for lightness)
+    if (route === 'support/tickets' && method === 'GET') {
+      const u = await requireUser(req);
+      if (!u) return json({ error: 'unauthorized' }, 401);
+      const list = await db.collection('support_tickets')
+        .find({ userId: u.id })
+        .sort({ lastMessageAt: -1 })
+        .project({ messages: 0 })
+        .limit(100)
+        .toArray();
+      return json({ tickets: list });
+    }
+    // Count of unread admin replies across all tickets for current user
+    if (route === 'support/unread' && method === 'GET') {
+      const u = await requireUser(req);
+      if (!u) return json({ error: 'unauthorized' }, 401);
+      const agg = await db.collection('support_tickets').aggregate([
+        { $match: { userId: u.id } },
+        { $group: { _id: null, total: { $sum: '$unreadForUser' } } }
+      ]).toArray();
+      return json({ unread: agg[0]?.total || 0 });
+    }
+    // Fetch specific ticket (owner OR admin). Mark read for viewer.
+    if (segments[0] === 'support' && segments[1] === 'tickets' && segments[2] && !segments[3] && method === 'GET') {
+      const u = await requireUser(req);
+      if (!u) return json({ error: 'unauthorized' }, 401);
+      const t = await db.collection('support_tickets').findOne({ id: segments[2] });
+      if (!t) return json({ error: 'not found' }, 404);
+      if (t.userId !== u.id && u.role !== 'admin') return json({ error: 'forbidden' }, 403);
+      // Clear unread for viewer
+      const clearField = u.role === 'admin' ? 'unreadForAdmin' : 'unreadForUser';
+      if ((t[clearField] || 0) > 0) {
+        await db.collection('support_tickets').updateOne({ id: t.id }, { $set: { [clearField]: 0 } });
+        t[clearField] = 0;
+      }
+      return json({ ticket: t });
+    }
+    // Post message on a ticket (owner OR admin)
+    if (segments[0] === 'support' && segments[1] === 'tickets' && segments[2] && segments[3] === 'messages' && method === 'POST') {
+      const u = await requireUser(req);
+      if (!u) return json({ error: 'unauthorized' }, 401);
+      const t = await db.collection('support_tickets').findOne({ id: segments[2] });
+      if (!t) return json({ error: 'not found' }, 404);
+      if (t.userId !== u.id && u.role !== 'admin') return json({ error: 'forbidden' }, 403);
+      if (t.status === 'closed') return json({ error: 'ticket closed' }, 400);
+      const body = await req.json().catch(() => ({}));
+      const text = String(body.text || '').trim().slice(0, 4000);
+      if (!text) return json({ error: 'message required' }, 400);
+      const now = new Date();
+      const sender = u.role === 'admin' ? 'admin' : 'user';
+      const msg = { id: uuidv4(), sender, senderEmail: u.email, text, createdAt: now };
+      const inc = sender === 'admin' ? { unreadForUser: 1 } : { unreadForAdmin: 1 };
+      await db.collection('support_tickets').updateOne(
+        { id: t.id },
+        {
+          $push: { messages: msg },
+          $set: { lastMessageAt: now, updatedAt: now, lastMessage: text, lastSender: sender },
+          $inc: inc,
+        }
+      );
+      const fresh = await db.collection('support_tickets').findOne({ id: t.id });
+      return json({ ticket: fresh });
     }
 
     // ============ Public (auth-required) endpoints ============
