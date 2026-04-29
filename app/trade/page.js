@@ -7,7 +7,8 @@ import {
   TrendingUp, TrendingDown, ChevronDown, ChevronUp, ChevronRight, ChevronLeft,
   Bell, Plus, Minus, Clock, Activity, BarChart3, Settings, X, Check, Search,
   Globe, Zap, Wallet, ArrowDownToLine, MousePointer, Slash, Square, Eraser,
-  Trash2, History as HistoryIcon, Sliders, Menu, Pencil, Trophy, Megaphone
+  Trash2, History as HistoryIcon, Sliders, Menu, Pencil, Trophy, Megaphone,
+  LifeBuoy
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -83,6 +84,7 @@ export default function TradeTerminal() {
   const [announcement, setAnnouncement] = useState(null);
   // Indicator toggles (visual only — overlays come in next phase)
   const [ind, setInd] = useState({ rsi: false, ema: false, bb: false });
+  const [supportUnread, setSupportUnread] = useState(0);
 
   // ---- Auth ----
   useEffect(() => {
@@ -202,6 +204,22 @@ export default function TradeTerminal() {
     }
     setAnnouncement(null);
   };
+
+  // ---- Poll Support unread count (admin replies) ----
+  useEffect(() => {
+    if (!user) return;
+    let stop = false;
+    const tick = async () => {
+      if (stop) return;
+      try {
+        const r = await api.unreadSupport();
+        if (!stop) setSupportUnread(r.unread || 0);
+      } catch {}
+    };
+    tick();
+    const id = setInterval(tick, 6000);
+    return () => { stop = true; clearInterval(id); };
+  }, [user]);
 
   const placeTrade = async (direction) => {
     if (!user) return;
@@ -401,6 +419,7 @@ export default function TradeTerminal() {
           <RailBtn icon={Wallet} label="Deposit" onClick={() => setDepositOpen(true)} />
           <RailBtn icon={ArrowDownToLine} label="Withdraw" onClick={() => setWithdrawOpen(true)} />
           <div className="flex-1" />
+          <RailBtn icon={LifeBuoy} label="Support" badge={supportUnread} onClick={() => router.push('/support')} />
           <RailBtn icon={Settings} label="Settings" onClick={() => setSettingsOpen(true)} />
         </aside>
 
@@ -634,12 +653,18 @@ export default function TradeTerminal() {
               { icon: Trophy, label: 'Leaderboard', onClick: () => { setMobileMenuOpen(false); setLeaderboardOpen(true); } },
               { icon: Activity, label: 'Indicators', onClick: () => { setMobileMenuOpen(false); setIndicatorsOpen(true); } },
               { icon: HistoryIcon, label: 'Trade history', onClick: () => { setMobileMenuOpen(false); setHistoryOpen(true); } },
-              { icon: Settings, label: 'Settings', onClick: () => { setMobileMenuOpen(false); setSettingsOpen(true); } },
               { icon: ArrowDownToLine, label: 'Withdrawal', onClick: () => { setMobileMenuOpen(false); setWithdrawOpen(true); } },
+              { icon: LifeBuoy, label: 'Support', badge: supportUnread, onClick: () => { setMobileMenuOpen(false); router.push('/support'); } },
+              { icon: Settings, label: 'Settings', onClick: () => { setMobileMenuOpen(false); setSettingsOpen(true); } },
             ].map((it, i) => (
               <button key={i} onClick={it.onClick} className={`w-full flex items-center gap-3 px-3 py-3 rounded-lg text-sm ${it.active ? 'bg-[#00b97a]/15 text-[#00b97a]' : 'text-white/70 hover:bg-white/5'}`}>
                 <it.icon className="w-4 h-4" />
-                {it.label}
+                <span className="flex-1 text-left">{it.label}</span>
+                {it.badge > 0 && (
+                  <span className="px-1.5 h-4 min-w-[16px] rounded-full bg-[#ff5555] text-white text-[10px] font-bold flex items-center justify-center">
+                    {it.badge > 99 ? '99+' : it.badge}
+                  </span>
+                )}
               </button>
             ))}
           </div>
@@ -828,7 +853,7 @@ export default function TradeTerminal() {
   );
 }
 
-function RailBtn({ icon: Icon, label, active, onClick }) {
+function RailBtn({ icon: Icon, label, active, onClick, badge }) {
   return (
     <button
       onClick={onClick}
@@ -839,7 +864,12 @@ function RailBtn({ icon: Icon, label, active, onClick }) {
       }`}
     >
       <Icon className="w-4 h-4 shrink-0" />
-      <span className="truncate">{label}</span>
+      <span className="truncate flex-1 text-left">{label}</span>
+      {badge > 0 && (
+        <span className="px-1.5 h-4 min-w-[16px] rounded-full bg-[#ff5555] text-white text-[10px] font-bold flex items-center justify-center">
+          {badge > 99 ? '99+' : badge}
+        </span>
+      )}
     </button>
   );
 }

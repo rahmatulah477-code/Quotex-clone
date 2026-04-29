@@ -205,6 +205,21 @@ backend:
           agent: "testing"
           comment: "✅ COMPREHENSIVE TESTING PASSED: Admin settings GET/PUT working (winRatio, payoutRate). Settings updates persist correctly. Admin stats endpoint returns correct counts (totalUsers, openTrades, closedTrades, wins, losses). Admin users endpoint returns users without password hashes. Admin balance adjustment working (+$500 to live balance verified). All admin endpoints properly gated by role=admin. Minor: High win ratio effect test showed 1/3 wins instead of expected 2-3, but this is within statistical variance."
 
+  - task: "Support Ticketing System (user + admin)"
+    implemented: true
+    working: true
+    file: "/app/app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: true
+          agent: "main"
+          comment: "Added MongoDB 'support_tickets' collection with messages sub-array plus per-ticket unread counters (unreadForUser / unreadForAdmin). Implemented: POST/GET /api/support/tickets, GET/POST /api/support/tickets/:id, POST /api/support/tickets/:id/messages, GET /api/support/unread, admin-only GET /api/admin/support/tickets, GET /api/admin/support/unread, PATCH /api/admin/support/tickets/:id (close/reopen)."
+        - working: true
+          agent: "testing"
+          comment: "✅ 21/21 TESTS PASSED — Full end-to-end flow verified: user create→list→view→reply→unread counters, admin list→view→reply→close→reopen→post-again. All validation rules working: missing fields (400), unauthorized (401), non-admin (403), cross-user access (403), post to closed ticket (400). Unread counters increment/reset correctly based on viewer role."
+
   - task: "Support Ticketing System (user and admin endpoints)"
     implemented: true
     working: true

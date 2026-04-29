@@ -1,12 +1,13 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   Users, Activity, Target, Check, X, RefreshCw, TrendingUp, TrendingDown,
   LogOut, Zap, BarChart3, Wallet, ArrowDownToLine, Megaphone, MessageSquare,
   LayoutDashboard, Globe, Shield, ChevronDown, ChevronRight, Bell, Cpu,
   TrendingDown as Down, TrendingUp as Up, Power, Rocket, GaugeCircle,
+  LifeBuoy, Send, ArrowLeft, Loader2, Lock, Unlock, Inbox, Clock
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Slider } from '@/components/ui/slider';
@@ -25,6 +26,7 @@ const NAV_ITEMS = [
   { id: 'withdrawals', label: 'Withdrawals', icon: ArrowDownToLine },
   { id: 'trades',    label: 'Trades',    icon: Activity },
   { id: 'announcements', label: 'Announcements', icon: Megaphone },
+  { id: 'support',   label: 'Support',   icon: LifeBuoy },
 ];
 
 const PATTERN_PRESETS = [
@@ -51,6 +53,7 @@ export default function AdminPanel() {
   });
   const [customPattern, setCustomPattern] = useState('WWL');
   const [navOpen, setNavOpen] = useState(false);
+  const [supportUnread, setSupportUnread] = useState(0);
 
   useEffect(() => {
     const u = getStoredUser();
@@ -61,7 +64,7 @@ export default function AdminPanel() {
 
   const refresh = async () => {
     try {
-      const [a, b, c, s, st, dep, wd] = await Promise.all([
+      const [a, b, c, s, st, dep, wd, su] = await Promise.all([
         api.adminUsers(),
         api.adminTrades('open'),
         api.adminTrades('closed'),
@@ -69,6 +72,7 @@ export default function AdminPanel() {
         api.adminStats(),
         api.adminDeposits('pending'),
         api.adminWithdrawals('pending'),
+        api.adminUnreadSupport().catch(() => ({ unread: 0 })),
       ]);
       setUsers(a.users || []);
       setOpenTrades(b.trades || []);
@@ -78,6 +82,7 @@ export default function AdminPanel() {
       setStats(st || {});
       setPendingDeposits(dep.deposits || []);
       setPendingWithdrawals(wd.withdrawals || []);
+      setSupportUnread(su?.unread || 0);
     } catch (e) { /* silent */ }
   };
 
@@ -166,6 +171,9 @@ export default function AdminPanel() {
               {it.id === 'withdrawals' && pendingWithdrawals.length > 0 && (
                 <span className="ml-auto px-1.5 py-0.5 rounded-full bg-[#ff5555] text-white text-[10px] font-bold">{pendingWithdrawals.length}</span>
               )}
+              {it.id === 'support' && supportUnread > 0 && (
+                <span className="ml-auto px-1.5 py-0.5 rounded-full bg-[#ff5555] text-white text-[10px] font-bold">{supportUnread}</span>
+              )}
             </button>
           ))}
         </nav>
@@ -242,6 +250,7 @@ export default function AdminPanel() {
           )}
           {view === 'markets' && <MarketsView />}
           {view === 'announcements' && <AnnouncementsView />}
+          {view === 'support' && <SupportView onRefreshCount={refresh} />}
         </div>
       </main>
     </div>
@@ -989,6 +998,244 @@ function AnnouncementsView() {
               </div>
             );
           })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+
+/* ==================== Admin Support View ==================== */
+function SupportView({ onRefreshCount }) {
+  const [tickets, setTickets] = useState([]);
+  const [active, setActive] = useState(null);
+  const [filter, setFilter] = useState('all'); // all | open | closed
+  const [reply, setReply] = useState('');
+  const [sending, setSending] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const scrollRef = useRef(null);
+
+  const load = async () => {
+    try {
+      const r = await api.adminListTickets(filter);
+      setTickets(r.tickets || []);
+    } catch (e) { /* silent */ }
+    setLoading(false);
+  };
+
+  useEffect(() => {
+    load();
+    const id = setInterval(load, 5000);
+    return () => clearInterval(id);
+  }, [filter]);
+
+  // Poll active ticket for new user messages
+  useEffect(() => {
+    if (!active?.id) return;
+    let stop = false;
+    const poll = async () => {
+      if (stop) return;
+      try {
+        const r = await api.getTicket(active.id);
+        if (!stop && r.ticket) setActive(r.ticket);
+      } catch {}
+    };
+    const id = setInterval(poll, 3000);
+    return () => { stop = true; clearInterval(id); };
+  }, [active?.id]);
+
+  useEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+  }, [active?.messages?.length]);
+
+  const openTicket = async (id) => {
+    try {
+      const r = await api.getTicket(id);
+      setActive(r.ticket);
+      load();
+      onRefreshCount?.();
+    } catch (e) { toast.error(e.message); }
+  };
+
+  const sendReply = async () => {
+    const t = reply.trim();
+    if (!t || !active) return;
+    setSending(true);
+    try {
+      const r = await api.postTicketMessage(active.id, t);
+      setActive(r.ticket);
+      setReply('');
+      load();
+    } catch (e) { toast.error(e.message); }
+    setSending(false);
+  };
+
+  const toggleStatus = async () => {
+    if (!active) return;
+    const next = active.status === 'open' ? 'closed' : 'open';
+    try {
+      const r = await api.adminSetTicketStatus(active.id, next);
+      setActive(r.ticket);
+      load();
+      toast.success(`Ticket ${next}`);
+    } catch (e) { toast.error(e.message); }
+  };
+
+  const fmtTime = (d) => {
+    const t = new Date(d); const now = new Date();
+    const sameDay = t.toDateString() === now.toDateString();
+    return sameDay ? t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      : t.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  };
+
+  return (
+    <div className="max-w-[1400px] h-[calc(100vh-8rem)] flex flex-col">
+      {/* Filters */}
+      <div className="flex items-center gap-2 mb-3">
+        {['all', 'open', 'closed'].map(f => (
+          <button
+            key={f}
+            onClick={() => { setFilter(f); setActive(null); }}
+            className={`px-3 py-1.5 rounded-md text-xs font-semibold uppercase ${
+              filter === f ? 'bg-[#1a8eff] text-white' : 'bg-[#11161e] border border-white/10 text-white/60 hover:bg-white/5'
+            }`}
+          >
+            {f}
+          </button>
+        ))}
+        <div className="ml-auto text-xs text-white/50">
+          <Inbox className="w-3.5 h-3.5 inline mr-1" />
+          {tickets.length} ticket{tickets.length !== 1 ? 's' : ''}
+        </div>
+      </div>
+
+      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[360px_1fr] gap-3">
+        {/* List */}
+        <div className={`${active ? 'hidden lg:flex' : 'flex'} flex-col bg-[#0a0d12] border border-white/5 rounded-lg overflow-hidden min-h-0`}>
+          {loading ? (
+            <div className="flex-1 flex items-center justify-center text-white/40 text-sm">
+              <Loader2 className="w-4 h-4 animate-spin mr-2" /> Loading...
+            </div>
+          ) : tickets.length === 0 ? (
+            <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
+              <Inbox className="w-10 h-10 text-white/20 mb-3" />
+              <div className="text-sm font-semibold text-white/60">No tickets</div>
+              <div className="text-xs text-white/40 mt-1">Try a different filter.</div>
+            </div>
+          ) : (
+            <div className="flex-1 overflow-y-auto scrollbar-thin">
+              {tickets.map(t => (
+                <button
+                  key={t.id}
+                  onClick={() => openTicket(t.id)}
+                  className={`w-full text-left px-3 py-3 border-b border-white/[0.04] hover:bg-white/5 transition ${active?.id === t.id ? 'bg-[#1a8eff]/10' : ''}`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-semibold truncate flex-1">{t.subject}</span>
+                        {t.status === 'closed' && <Badge className="bg-white/10 text-white/60 text-[9px]">CLOSED</Badge>}
+                      </div>
+                      <div className="text-[10px] text-white/40 mt-0.5">
+                        {t.userEmail} · #{(t.userId || '').slice(-6).toUpperCase()}
+                      </div>
+                      <div className="text-xs text-white/50 truncate mt-1">
+                        {t.lastSender === 'admin' ? 'You: ' : '👤 User: '}{t.lastMessage}
+                      </div>
+                    </div>
+                    <div className="flex flex-col items-end gap-1 shrink-0">
+                      <span className="text-[10px] text-white/40">{fmtTime(t.lastMessageAt)}</span>
+                      {t.unreadForAdmin > 0 && (
+                        <span className="px-1.5 h-4 min-w-[16px] rounded-full bg-[#ff5555] text-white text-[10px] font-bold flex items-center justify-center">{t.unreadForAdmin}</span>
+                      )}
+                    </div>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Conversation */}
+        <div className={`${active ? 'flex' : 'hidden lg:flex'} flex-col bg-[#0a0d12] border border-white/5 rounded-lg overflow-hidden min-h-0`}>
+          {!active ? (
+            <div className="flex-1 flex flex-col items-center justify-center text-center p-6">
+              <MessageSquare className="w-10 h-10 text-[#1a8eff]/60 mb-3" />
+              <div className="text-base font-semibold">Select a ticket</div>
+              <div className="text-xs text-white/40 mt-1">Pick a ticket from the list to reply.</div>
+            </div>
+          ) : (
+            <>
+              {/* Header */}
+              <div className="h-14 border-b border-white/5 flex items-center justify-between px-3 shrink-0 bg-[#0c1015]">
+                <div className="flex items-center gap-3 min-w-0">
+                  <button onClick={() => setActive(null)} className="lg:hidden w-8 h-8 rounded-md hover:bg-white/5 flex items-center justify-center">
+                    <ArrowLeft className="w-4 h-4" />
+                  </button>
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold truncate">{active.subject}</div>
+                    <div className="flex items-center gap-2 text-[10px] text-white/40 mt-0.5">
+                      <span>{active.userEmail}</span>
+                      <span>·</span>
+                      <Clock className="w-3 h-3" />
+                      <span>{fmtTime(active.createdAt)}</span>
+                    </div>
+                  </div>
+                </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={toggleStatus}
+                  className={`h-8 text-xs border-white/10 ${active.status === 'open' ? 'text-[#ff5555] hover:bg-[#ff5555]/10' : 'text-[#00b97a] hover:bg-[#00b97a]/10'}`}
+                >
+                  {active.status === 'open' ? (<><Lock className="w-3.5 h-3.5 mr-1" /> Close</>) : (<><Unlock className="w-3.5 h-3.5 mr-1" /> Reopen</>)}
+                </Button>
+              </div>
+
+              {/* Messages */}
+              <div ref={scrollRef} className="flex-1 overflow-y-auto scrollbar-thin p-3 sm:p-4 space-y-2 min-h-0">
+                {(active.messages || []).map(m => {
+                  const isAdmin = m.sender === 'admin';
+                  return (
+                    <div key={m.id} className={`flex ${isAdmin ? 'justify-end' : 'justify-start'}`}>
+                      <div className={`max-w-[80%] rounded-lg px-3 py-2 ${
+                        isAdmin ? 'bg-[#1a8eff]/20 border border-[#1a8eff]/30' : 'bg-[#11161e] border border-white/10'
+                      }`}>
+                        <div className={`text-[10px] uppercase tracking-wider mb-0.5 font-semibold ${isAdmin ? 'text-[#1a8eff]' : 'text-[#00b97a]'}`}>
+                          {isAdmin ? 'You (Admin)' : 'User'}
+                        </div>
+                        <div className="text-sm whitespace-pre-wrap break-words">{m.text}</div>
+                        <div className="text-[10px] text-white/40 mt-1 text-right">{fmtTime(m.createdAt)}</div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Reply */}
+              <div className="border-t border-white/5 p-2 sm:p-3 bg-[#0c1015] shrink-0">
+                {active.status === 'closed' ? (
+                  <div className="flex items-center gap-2 text-xs text-white/50 bg-white/5 rounded-md p-3 justify-center">
+                    Ticket is closed. Reopen to reply.
+                  </div>
+                ) : (
+                  <div className="flex items-end gap-2">
+                    <textarea
+                      rows={1}
+                      placeholder="Type your reply..."
+                      value={reply}
+                      onChange={e => setReply(e.target.value)}
+                      onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendReply(); } }}
+                      className="flex-1 resize-none bg-[#11161e] border border-white/10 rounded-md px-3 py-2 text-sm text-white outline-none focus:border-[#1a8eff]/50 max-h-32 min-h-[38px]"
+                    />
+                    <Button onClick={sendReply} disabled={sending || !reply.trim()} className="bg-[#1a8eff] hover:bg-[#1278e6] h-10 px-4">
+                      {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                    </Button>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
         </div>
       </div>
     </div>
